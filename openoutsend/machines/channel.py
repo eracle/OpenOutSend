@@ -123,9 +123,23 @@ def _send(mailbox, to_address, subject, body, **options) -> Message:
 
 
 def _reply_subject(thread) -> str:
-    """``Re:`` the subject the thread opened with, without stacking a second ``Re:``."""
+    """``Re:`` the subject the thread opened with, without stacking a second ``Re:``.
+
+    The opener is our first send in it; a thread with none (they wrote first, or
+    answered mail sent from outside the store) takes its first message's subject,
+    decoded, since a received subject is stored as it came.
+    """
     from openoutsend.emails.models import Direction
 
     opener = thread.turns().filter(direction=Direction.OUTBOUND).first()
-    subject = opener.subject if opener else ""
+    if opener is None:
+        opener = thread.messages.order_by("sent_at", "pk").first()
+    subject = _decoded(opener.subject) if opener else ""
     return subject if subject.lower().startswith("re:") else f"Re: {subject}"
+
+
+def _decoded(subject: str) -> str:
+    """*subject* with any RFC 2047 encoded words read back to text."""
+    from email.header import decode_header, make_header
+
+    return str(make_header(decode_header(subject)))

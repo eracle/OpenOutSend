@@ -233,6 +233,27 @@ def test_the_model_answers_and_the_turn_is_a_move_from_the_state_to_itself(reque
     assert requests.incoming(requests.load("1")) is None
 
 
+def test_an_answer_in_a_thread_they_opened_takes_their_subject_decoded(box):
+    from openoutsend.machines import channel
+
+    thread = Thread.objects.create(mailbox=box)
+    reply = maillog.inbound(box, thread=thread, sender=ASKER, kind="unrelated")
+    Message.objects.filter(pk=reply.pk).update(
+        subject="=?UTF-8?Q?Re=3A_Nuestra_llamada=3A_=C2=BFbuscamos_otro_momento=3F?=")
+    reply.refresh_from_db()
+
+    answer = channel.answer(reply, "Nos vemos mañana.", unsubscribe_url="https://hub/u/1/")
+
+    assert answer.subject == "Re: Nuestra llamada: ¿buscamos otro momento?"
+    assert (answer.thread_id, answer.to_address, answer.in_reply_to) == (thread.pk, ASKER, reply.message_id)
+
+
+def test_an_answer_in_a_thread_with_no_message_has_a_bare_re(box):
+    from openoutsend.machines.channel import _reply_subject
+
+    assert _reply_subject(Thread.objects.create(mailbox=box)) == "Re: "
+
+
 def test_the_model_is_handed_the_thread_as_its_message_history_and_never_an_old_prompt(requests):
     from pydantic_ai.messages import ModelRequest, ModelResponse, ToolCallPart
     from pydantic_ai.models.function import AgentInfo, FunctionModel
