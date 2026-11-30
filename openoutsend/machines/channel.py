@@ -92,11 +92,12 @@ def answer(message: Message, body: str, *, prompt: str = "", unsubscribe_url: st
 
 
 def follow_up(machine: str, entity: str, to_address: str, body: str, *, prompt: str = "",
-              unsubscribe_url: str = "") -> Message:
+              unsubscribe_url: str = "", subject: str = "") -> Message:
     """Send *body* to *to_address* in the newest thread kept against *entity*, from its box.
 
     A follow-up goes under a thread that exists: whoever puts an entity in a
-    conversation opens one first (`open_thread`).
+    conversation opens one first (`open_thread`). *subject* is what it goes under
+    when that thread holds nothing we sent.
     """
     from openoutsend.emails.threads import message_ids
     from openoutsend.errors import OutsendError
@@ -106,7 +107,7 @@ def follow_up(machine: str, entity: str, to_address: str, body: str, *, prompt: 
         raise OutsendError(f"{machine}:{entity} has no thread to follow up in")
     chain = message_ids(thread)
     return _send(
-        thread.mailbox, to_address, _reply_subject(thread), body,
+        thread.mailbox, to_address, _reply_subject(thread, subject), body,
         thread=thread, prompt=prompt, unsubscribe_url=unsubscribe_url,
         in_reply_to=chain[-1] if chain else None,
         references=" ".join(chain) or None,
@@ -122,16 +123,20 @@ def _send(mailbox, to_address, subject, body, **options) -> Message:
                       bcc=operator_bcc(operator) if operator else None, **options)
 
 
-def _reply_subject(thread) -> str:
+def _reply_subject(thread, ours: str = "") -> str:
     """``Re:`` the subject the thread opened with, without stacking a second ``Re:``.
 
-    The opener is our first send in it; a thread with none (they wrote first, or
-    answered mail sent from outside the store) takes its first message's subject,
-    decoded, since a received subject is stored as it came.
+    The opener is our first send in it. A thread with none (they wrote first, or
+    answered mail sent from outside the store) goes under *ours* when the caller has a
+    subject of its own, since what they wrote under may be anything, a sign-in code
+    included; with none it takes their first message's subject, decoded, since a
+    received subject is stored as it came.
     """
     from openoutsend.emails.models import Direction
 
     opener = thread.turns().filter(direction=Direction.OUTBOUND).first()
+    if opener is None and ours:
+        return ours
     if opener is None:
         opener = thread.messages.order_by("sent_at", "pk").first()
     subject = _decoded(opener.subject) if opener else ""

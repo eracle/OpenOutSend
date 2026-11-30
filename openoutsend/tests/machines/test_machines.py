@@ -573,6 +573,26 @@ def test_the_first_follow_up_opens_the_thread_when_given_a_subject_and_a_box(tab
     assert (second.subject, second.in_reply_to) == ("Re: Your visit", opener.message_id)
 
 
+def test_a_follow_up_in_a_thread_only_they_wrote_in_goes_under_its_own_subject(table, box):
+    class Guest(States):
+        waiting = InitialState("Waiting", handler=Recheck(
+            prompt="Answer them.", follow_ups=[FollowUp(timedelta(days=1), "Hello?")],
+            rests=timedelta(days=5), subject="Your visit", mailbox=lambda guest: guest.box))
+        gone = FinalState("Gone")
+
+    guests = mail_machine(Guest, [(Guest.waiting, Guest.waiting), (Guest.waiting, Guest.gone)], table, name="guest")
+    guests.start(1)
+    thread = Thread.objects.create(mailbox=box, machine="guest", entity="1")
+    theirs = maillog.inbound(box, thread=thread, sender=ASKER, kind="unrelated")
+    Message.objects.filter(pk=theirs.pk).update(subject="Re: ZMKD-SHDH is your sign-in code")
+
+    with later(days=1, minutes=1):
+        guests.fire(1)
+
+    sent = thread.messages.exclude(pk=theirs.pk).get()
+    assert (sent.subject, sent.in_reply_to) == ("Your visit", theirs.message_id)
+
+
 def test_a_subject_and_a_box_to_open_a_thread_go_together():
     with pytest.raises(TypeError, match="subject= and mailbox= go together"):
         Recheck(prompt="Answer them.", rests=timedelta(days=5), subject="Your visit")

@@ -179,14 +179,15 @@ class MailMachine(Machine):
         """Send *body* in *entity*'s newest thread, with nothing of theirs to answer.
 
         With *subject* and *mailbox*, an entity that has no thread yet gets one opened
-        by this email; without them a follow-up with no thread to go in raises.
+        by this email, and a thread holding only what they sent goes under *subject*
+        too; without them a follow-up with no thread to go in raises.
         """
         to_address = self._sendable_address(entity)
         if subject is not None and not channel.threads_of(self.name, self.key(entity)).exists():
             return channel.open_thread(self.name, self.key(entity), mailbox, to_address, subject, body,
                                        prompt=prompt, unsubscribe_url=self.unsubscribe_url(entity))
         return channel.follow_up(self.name, self.key(entity), to_address, body, prompt=prompt,
-                                 unsubscribe_url=self.unsubscribe_url(entity))
+                                 unsubscribe_url=self.unsubscribe_url(entity), subject=subject or "")
 
     def _sendable_address(self, entity) -> str:
         to_address = self.address(entity)
