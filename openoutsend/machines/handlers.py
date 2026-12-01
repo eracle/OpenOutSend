@@ -1,5 +1,6 @@
-"""The handlers: `Wait`, which rests, and `Recheck`, which follows up and answers over
-an email thread, with what a turn and a follow-up log."""
+"""The handlers: `Wait`, which rests, `Recheck`, which follows up and answers over an
+email thread, with what a turn and a follow-up log, and `Hold`, which keeps the entity
+for a person."""
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
@@ -319,6 +320,46 @@ class ModelTurn(Decide):
         if decision is None or not self.follow_up:
             return decision
         return FollowUpTurn(to=decision.to, message=decision.message, follow_up=self.follow_up)
+
+
+class Hold(Decide):
+    """A handler that holds the entity for a person: no model, no timer, no email.
+
+    It never moves the entity itself, so the entity is never due. A person answers them
+    by hand, outside the machine, and moves them on with ``fire(answer=)``, after
+    reading ``brief``: the entity's thread written out, then ``prompt``, which says what
+    the person decides here (text, or a function of the entity). They are offered every
+    state the entity's state has an edge to.
+
+    A fact (a payment, a new request) still moves the entity at once when the state's
+    function checks it first and hands over to the hold otherwise (``return talking``);
+    the function is then marked ``@check``. ``schema`` is the answer's own ``Decision``
+    subclass, for one that records more than where the entity goes (why), and
+    ``effect`` a function of the entity and the answer, run before its move is written.
+    """
+
+    reads_only = True
+
+    def __init__(self, *, prompt: str | Callable[[object], str], schema: type[Decision] = Decision,
+                 effect: Callable[[object, Decision], None] | None = None):
+        if not callable(prompt) and not (isinstance(prompt, str) and prompt.strip()):
+            raise TypeError(f"prompt= must be text or a function of the entity, got {prompt!r}")
+        super().__init__(prompt=prompt if callable(prompt) else (lambda entity: prompt),
+                         schema=schema, effect=effect)
+
+    def __repr__(self) -> str:
+        return f"Hold({self.schema.__name__})"
+
+    def run(self, entity, targets: tuple):
+        """Never a move: only a person's answer, or a fact checked before the hold, moves it."""
+        return None
+
+    def brief(self, entity, state, targets: tuple):
+        """The brief, with the entity's thread written out before the prompt."""
+        from dataclasses import replace
+
+        brief = super().brief(entity, state, targets)
+        return replace(brief, prompt=ModelTurn.written_out(entity, brief.prompt))
 
 
 # ── Helpers ──

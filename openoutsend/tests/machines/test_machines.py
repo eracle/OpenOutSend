@@ -10,14 +10,16 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from agentic_fsm import FinalState, InitialState, Machine, MachineError, State, States, TransitionError, check
+from agentic_fsm import (
+    Decision, FinalState, InitialState, Machine, MachineError, State, States, TransitionError, check,
+)
 from django.utils import timezone
 from pydantic_ai.models.test import TestModel
 
 from openoutsend.emails.models import Message, Thread
 from openoutsend.errors import OutsendError
 from openoutsend.leads.suppression import suppress_email
-from openoutsend.machines import Recheck, FollowUp, MailMachine, Turn, Wait
+from openoutsend.machines import Recheck, FollowUp, Hold, MailMachine, Turn, Wait
 from openoutsend.machines.machine import running
 from openoutsend.tests.emails import maillog
 
@@ -862,3 +864,133 @@ def test_no_effect_runs_while_nothing_is_incoming(table):
 
     assert talks.fire(1) is None
     assert seen == []
+
+
+# ── A state held for a person ──
+
+
+WHAT_TO_DECIDE = "A person is answering them. Send them back once the conversation is done."
+
+
+class Outcome(Decision):
+    reason: str
+
+
+def holding(table, **hold):
+    """A machine whose request, once asked, is held for a person; returns it."""
+    held = Hold(prompt=WHAT_TO_DECIDE, **hold)
+
+    def ask(request):
+        running().send(request, "One question", "Which country do you sell in?", mailbox=request.box)
+        return Case.held
+
+    @check
+    def holding_unless_paid(request):
+        if request.paid:
+            return Case.paid
+        return held
+
+    class Case(States):
+        new = InitialState("New", handler=ask)
+        held = State("A person is talking with them", handler=holding_unless_paid)
+        waiting = FinalState("Back to waiting for their answer")
+        paid = FinalState("Paid; set only when a payment arrived")
+        dropped = FinalState("Left alone")
+
+    # fmt: off
+    edges = [
+        (Case.new,  Case.held),
+        (Case.held, Case.waiting),
+        (Case.held, Case.paid),
+        (Case.held, Case.dropped),
+    ]
+    # fmt: on
+    machine = mail_machine(Case, edges, table, name="case")
+    machine.start(1)
+    machine.fire(1)
+    return machine
+
+
+def test_a_held_entity_is_never_moved_nor_due_and_nothing_is_sent(table, nothing_leaves_the_machine):
+    cases = holding(table)
+    they_wrote(Thread.objects.get(machine="case", entity="1"))
+    sent = nothing_leaves_the_machine.call_count
+
+    with later(days=60):
+        assert cases.fire(1) is None
+        assert cases.due() == []
+        assert cases.progress_all() == []
+
+    assert cases.state_of(1) is cases.states.held
+    assert nothing_leaves_the_machine.call_count == sent
+
+
+def test_a_fact_moves_a_held_entity_on_its_own(table):
+    cases = holding(table)
+    table["1"].paid = True
+
+    assert cases.due() == ["1"]
+    move = cases.fire(1)
+
+    assert (move.to_state, move.decided_by) == ("paid", "code")
+
+
+def test_a_person_moves_a_held_entity_on_with_an_answer(table):
+    cases = holding(table)
+
+    move = cases.fire(1, answer={"to": "waiting"})
+
+    assert (move.from_state, move.to_state, move.decided_by) == ("held", "waiting", "agent")
+
+
+def test_a_person_cannot_send_it_where_its_state_has_no_edge(table):
+    cases = holding(table)
+
+    with pytest.raises(TransitionError, match="doesn't validate"):
+        cases.fire(1, answer={"to": "new"})
+
+    assert cases.state_of(1) is cases.states.held
+
+
+def test_a_held_entity_moved_by_a_fact_takes_no_answer(table):
+    cases = holding(table)
+    table["1"].paid = True
+
+    with pytest.raises(TransitionError, match="nothing to decide"):
+        cases.fire(1, answer={"to": "dropped"})
+
+
+def test_the_person_reads_the_thread_before_what_they_decide(table):
+    cases = holding(table)
+    they_wrote(Thread.objects.get(machine="case", entity="1"))
+
+    brief = cases.brief(1)
+
+    assert "Which country do you sell in?" in brief.prompt
+    assert "Italy, mostly." in brief.prompt
+    assert brief.prompt.endswith(WHAT_TO_DECIDE)
+    assert [value for value, _ in brief.choices] == ["waiting", "paid", "dropped"]
+
+
+def test_a_holds_own_field_is_required_and_logged(table):
+    cases = holding(table, schema=Outcome)
+
+    with pytest.raises(TransitionError, match="reason"):
+        cases.fire(1, answer={"to": "dropped"})
+    move = cases.fire(1, answer={"to": "dropped", "reason": "Asked to be left alone"})
+
+    assert move.decision == {"to": "dropped", "reason": "Asked to be left alone"}
+
+
+def test_a_holds_effect_runs_with_the_answer(table):
+    seen = []
+    cases = holding(table, effect=lambda request, decision: seen.append((request, decision.to.value)))
+
+    cases.fire(1, answer={"to": "waiting"})
+
+    assert seen == [(table["1"], "waiting")]
+
+
+def test_a_hold_needs_a_prompt():
+    with pytest.raises(TypeError, match="prompt="):
+        Hold(prompt="  ")

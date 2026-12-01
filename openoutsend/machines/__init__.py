@@ -1,6 +1,7 @@
-"""Two handlers for an `agentic_fsm` machine: `Wait`, which rests for a time, and
+"""Three handlers for an `agentic_fsm` machine: `Wait`, which rests for a time,
 `Recheck`, which comes back to someone by email, following up while they are quiet and
-answering when they write.
+answering when they write, and `Hold`, which keeps them for a person who answers by hand
+and moves them on (`fire(answer=)`), showing that person the thread (`brief`).
 
     from datetime import timedelta
     from agentic_fsm import FinalState, InitialState, State, States, check
@@ -43,6 +44,6 @@ Which conversations exist, what their prompts say and where they lead is declare
 whoever builds the machine. None is declared here.
 """
 from openoutsend.machines.machine import MailMachine
-from openoutsend.machines.handlers import Recheck, FollowUp, FollowUpTurn, Turn, Wait
+from openoutsend.machines.handlers import Recheck, FollowUp, FollowUpTurn, Hold, Turn, Wait
 
-__all__ = ["Recheck", "FollowUp", "FollowUpTurn", "MailMachine", "Turn", "Wait"]
+__all__ = ["Recheck", "FollowUp", "FollowUpTurn", "Hold", "MailMachine", "Turn", "Wait"]
