@@ -28,16 +28,60 @@ import re
 from django.utils import timezone
 
 from openoutsend.emails.models import DeliveryEvent, Direction, Kind, Message
-from openoutsend.emails.sender import OPT_OUT_WORD
+from openoutsend.emails.sender import OPT_OUT_QUOTES, OPT_OUT_WORD, opt_out_line, opt_out_word
 
 logger = logging.getLogger(__name__)
 
-# The footer's opt-out word, standing as a word of its own in a reply.
-_OPT_OUT_WORD = re.compile(rf"\b{re.escape(OPT_OUT_WORD)}\b", re.IGNORECASE)
+# "A word of its own", for a word that need not be Latin. ``\b`` cannot say this:
+# it holds inside ``nonstop``, and in Chinese it matches nothing at all, so a
+# ``\b退订\b`` footer would be honoured by no reply ever. Barring the Latin letters
+# and digits either side instead covers both: it still refuses ``nonstop``, and
+# ``请退订谢谢`` is read as the exit because a Chinese character is not one of them.
+_EDGE_L = r"(?<![0-9A-Za-z])"
+_EDGE_R = r"(?![0-9A-Za-z])"
 
-# Our own footer's invitation (`Reply "stop"`), as a client quotes it back: whatever
-# quote marks it was given, and wrapped wherever the client wrapped it.
-_OUR_INVITATION = re.compile(rf"reply\s+[\"“”'‘’]{re.escape(OPT_OUT_WORD)}[\"“”'‘’]", re.IGNORECASE)
+
+def _opt_out_words() -> list[str]:
+    """The words to honour, the configured one first.
+
+    The built-in ``stop`` is always among them. A lead who has read English footers
+    elsewhere answers ``stop`` out of habit, and reading one word too many costs a
+    suppression nobody asked for; missing one costs a second unsolicited email and
+    the complaint it earns. The two are not the same size.
+    """
+    configured = opt_out_word()
+    words = [configured]
+    if configured.lower() != OPT_OUT_WORD.lower():
+        words.append(OPT_OUT_WORD)
+    return words
+
+
+def _word_pattern(word: str) -> re.Pattern:
+    """*word* standing on its own, whatever the script it is written in."""
+    return re.compile(rf"{_EDGE_L}{re.escape(word)}{_EDGE_R}", re.IGNORECASE)
+
+
+def _invitation_pattern(word: str) -> re.Pattern:
+    """Our own footer's invitation (``Reply "stop"``), as a client quotes it back.
+
+    Only the quotes are required, not the ``reply`` that introduces them: the
+    sentence is the operator's to reword, and a reworded one need not contain that
+    word. What may not move is the pairing.
+    """
+    quote = re.escape(OPT_OUT_QUOTES)
+    return re.compile(rf"[{quote}]{re.escape(word)}[{quote}]", re.IGNORECASE)
+
+
+def _flatten(text: str) -> str:
+    """Drop a client's ``> `` quote prefixes, then close every run of whitespace to one space.
+
+    The collapsing is what lets the footer be matched as one sentence: a client wraps
+    at 78 columns, so the spaces in what comes back are not in the places they went out
+    in, and a reply that carries the footer unmarked would otherwise slip through.
+    """
+    text = re.sub(r"(?m)^\s*>+\s?", "", text)
+    return re.sub(r"\s+", " ", text)
+
 
 # Any Message-ID appearing anywhere in an NDR's bytes. A report quotes the failed
 # message's headers in its own body parts, so the id we sent is in there even when
@@ -75,7 +119,7 @@ def project(message: Message) -> None:
     elif message.kind == Kind.OPT_OUT:
         _honour_opt_out(message, "opt-out to the unsubscribe alias")
     elif message.kind == Kind.HUMAN_REPLY and asks_to_stop(message.body_text):
-        _honour_opt_out(message, f'replied "{OPT_OUT_WORD}"')
+        _honour_opt_out(message, f'replied "{opt_out_word()}"')
 
     message.processed_at = timezone.now()
     message.save(update_fields=["processed_at"])
@@ -161,13 +205,32 @@ def asks_to_stop(own_text: str) -> bool:
 
     *own_text* is what they wrote, the quoted history already stripped
     (``parsing.body_text``). Not every client marks what it quotes, so our own footer
-    can survive that; its invitation is taken out here before the word is looked for,
-    and a reply that only quotes us back asks for nothing. The word anywhere in what is
-    left counts, as a word of its own: somebody who writes "please stop" is using the
-    exit they were given. Any other wording of the same wish is read by the model once
-    the deal is in its conversation.
+    can survive that. It is taken out here in two passes — the whole sentence, then
+    the word alone between any quotes — before the word is looked for, so a reply
+    that only quotes us back asks for nothing, whatever language the footer is in and
+    whichever word it names. The word anywhere in what is left counts, as a word of
+    its own: somebody who writes "please stop" is using the exit they were given. Any
+    other wording of the same wish is read by the model once the deal is in its
+    conversation.
     """
-    return bool(_OPT_OUT_WORD.search(_OUR_INVITATION.sub("", own_text or "")))
+    text = _flatten(own_text or "")
+    # 1) The whole footer, in a reply whose client did not mark it as a quote. Taken
+    #    out first, so the word inside it is not read as the sender's own answer —
+    #    and a reply that is nothing but our footer is an echo, not an answer.
+    footer = _flatten(opt_out_line()).strip()
+    if footer and footer in text:
+        text = text.replace(footer, " ")
+        if not text.strip():
+            return False
+    # 2) Only the word, back between the quotes the footer put it in. A reply that is
+    #    nothing but that word is an answer: they typed the exit we offered, quote
+    #    marks included, rather than pasting our sentence back at us.
+    stripped = text
+    for word in _opt_out_words():
+        stripped = _invitation_pattern(word).sub(" ", stripped)
+    if text.strip() and not stripped.strip():
+        return True
+    return any(_word_pattern(word).search(stripped) for word in _opt_out_words())
 
 
 def _honour_opt_out(message: Message, reason: str) -> None:

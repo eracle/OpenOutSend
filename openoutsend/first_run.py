@@ -75,6 +75,7 @@ def check_ready(*, agent_draft_active: bool = False) -> None:
     separately-keyed `AI_MODEL`, so an install running only that way is not asked for
     a key it will never spend.
     """
+    _check_opt_out()
     missing = [
         *_check_message(),
         *([] if agent_draft_active else _check_llm()),
@@ -93,6 +94,29 @@ def _check_message() -> list[str]:
     from openoutsend.core.config import SiteConfig, missing_message_config
 
     return [MESSAGE_ENV[field] for field in missing_message_config(SiteConfig.load())]
+
+
+# ── The footer's exit ──────────────────────────────────────────────
+
+
+def _check_opt_out() -> None:
+    """Refuse a footer that has stopped keeping the promise it makes.
+
+    The quotes around the word are the only thing telling our own invitation apart
+    from a reply that quotes it back (``emails.project.asks_to_stop``). A line that
+    drops them still goes out saying "reply X", and every reply that carries it back —
+    including the ones that mean yes — is then read as an opt-out and the address
+    suppressed for good. One string compare here; silent and permanent without it.
+    """
+    from openoutsend.emails.sender import OPT_OUT_QUOTES, opt_out_line, opt_out_word
+
+    word, line = opt_out_word(), opt_out_line()
+    if not any(f"{opening}{word}{closing}" in line
+               for opening in OPT_OUT_QUOTES for closing in OPT_OUT_QUOTES):
+        raise OutsendError(
+            "the opt-out footer does not quote its own word — OUTSEND_OPT_OUT_LINE "
+            f"must carry {word!r} between quotes, not {line!r}"
+        )
 
 
 # ── The model ─────────────────────────────────────────────────────
