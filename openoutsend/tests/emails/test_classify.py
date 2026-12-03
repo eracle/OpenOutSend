@@ -1,16 +1,16 @@
 # tests/emails/test_classify.py
-"""**classify** — a pure, versioned reading of bytes we already hold.
+"""**classify** — a pure reading of bytes we already hold.
 
 The property that matters most is not any single rule: it is that a wrong rule is
-*repairable*. Bump the version, re-run, and history is corrected — which is only
-possible because reading and deciding are no longer the same act.
+*repairable*. Fix it, run ``classify`` over the stored rows, and history is
+corrected — which is only possible because reading and deciding are no longer the
+same act.
 """
 from unittest.mock import patch
 
 import pytest
 
-from openoutsend.emails import classify as classifier
-from openoutsend.emails.classify import CLASSIFIER_VERSION, classify, classify_pending
+from openoutsend.emails.classify import classify, classify_pending
 from openoutsend.emails.models import Kind, Message
 from openoutsend.emails.sync import mirror
 from openoutsend.tests.emails import maillog
@@ -104,25 +104,14 @@ class TestKinds:
 
 
 @pytest.mark.django_db
-class TestVersioning:
-    def test_classified_rows_are_not_reread_at_the_same_version(self):
+class TestRereading:
+    def test_a_classified_row_is_not_read_again(self):
         box = _box()
         maillog.outbound(box, to="x@y.com")
         _mirror(box, message(7, to=SENDER, sender="x@y.com"))
 
         assert classify_pending() == 1
         assert classify_pending() == 0
-
-    def test_a_new_version_re_reads_every_message_ever_received(self):
-        box = _box()
-        maillog.outbound(box, to="x@y.com")
-        _mirror(box, message(7, to=SENDER, sender="x@y.com"))
-        classify_pending()
-
-        with patch.object(classifier, "CLASSIFIER_VERSION", CLASSIFIER_VERSION + 1):
-            # Both rows: the reply and the send it answers. Everything behind the
-            # current version is re-read, which is what makes history repairable.
-            assert classify_pending() == 2
 
     def test_a_corrected_verdict_makes_the_projection_owed_again(self):
         """Repairing history, not only future mail: the row goes back to pending."""
@@ -144,10 +133,8 @@ class TestVersioning:
         """Backfilled history: you cannot re-read what was never kept."""
         box = _box()
         row = maillog.inbound(box, kind=Kind.HUMAN_REPLY)
-        row.classifier_version = 0
-        row.save(update_fields=["classifier_version"])
 
-        classify_pending()
+        classify(row)
 
         row.refresh_from_db()
         assert row.kind == Kind.HUMAN_REPLY

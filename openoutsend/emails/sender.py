@@ -328,7 +328,6 @@ def _record_send(mailbox, email_message: EmailMessage, body: str, thread, prompt
     """
     from openoutsend.core.operator import get_active_user
     from openoutsend.emails import parsing, threads
-    from openoutsend.emails.classify import CLASSIFIER_VERSION
     from openoutsend.emails.models import Direction, Kind, Message
 
     now = timezone.now()
@@ -353,7 +352,6 @@ def _record_send(mailbox, email_message: EmailMessage, body: str, thread, prompt
         sent_at=now,
         kind=Kind.OUTBOUND,
         classified_at=now,
-        classifier_version=CLASSIFIER_VERSION,
         processed_at=now,
         owner=get_active_user(),
     )

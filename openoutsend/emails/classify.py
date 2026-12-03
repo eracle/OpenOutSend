@@ -1,10 +1,10 @@
 # openoutsend/emails/classify.py
-"""**classify** — decide what a stored message is. Pure, versioned, no network.
+"""**classify** — decide what a stored message is. Pure, no network.
 
 Reads the bytes ``sync`` kept and our own tables, and writes ``kind``, the derived
 ``body_text`` and the thread. Nothing else. That is what makes it re-runnable:
-improve a rule, bump ``CLASSIFIER_VERSION``, and every message ever received is
-re-read — **history is repaired, not only future mail**.
+improve a rule, call ``classify`` by hand over the stored messages, and
+**history is repaired, not only future mail**.
 
 While reading *was* deciding, a rule that declined to keep a message deleted it.
 The rules below are therefore allowed to be wrong: everything ``sync`` kept is
@@ -30,11 +30,6 @@ from openoutsend.emails.models import Direction, Kind, Message
 
 logger = logging.getLogger(__name__)
 
-# Bump this when a rule below changes. Every row behind it is re-read on the next
-# pass, and a row whose verdict moves is marked pending again so the projection is
-# redone from the corrected reading.
-CLASSIFIER_VERSION = 2
-
 # Where an NDR comes from. The local part is what is stable across providers —
 # the domain is the receiver's, not a fixed one.
 _DAEMON_SENDERS = ("mailer-daemon", "postmaster", "mail-daemon", "no-reply-daemon")
@@ -52,13 +47,9 @@ _AUTO_REPLY_SUBJECTS = re.compile(
 
 
 def classify_pending(*, limit: int | None = None) -> int:
-    """Classify every message no current-version verdict covers. Returns rows read.
-
-    That set is both the never-classified and the classified-by-an-older-rule, so
-    a version bump and a fresh mailbox are the same pass.
-    """
+    """Classify every message not read yet. Returns rows read."""
     pending = (
-        Message.objects.filter(classifier_version__lt=CLASSIFIER_VERSION)
+        Message.objects.filter(classified_at__isnull=True)
         .select_related("mailbox")
         .order_by("pk")
     )
@@ -70,7 +61,7 @@ def classify_pending(*, limit: int | None = None) -> int:
         classify(message)
         read += 1
     if read:
-        logger.info("classify: read %d message(s) at version %d", read, CLASSIFIER_VERSION)
+        logger.info("classify: read %d message(s)", read)
     return read
 
 
@@ -90,8 +81,7 @@ def classify(message: Message) -> str:
     message.kind = kind
     message.body_text = body
     message.classified_at = timezone.now()
-    message.classifier_version = CLASSIFIER_VERSION
-    fields = ["kind", "body_text", "classified_at", "classifier_version"]
+    fields = ["kind", "body_text", "classified_at"]
     if changed and message.processed_at is not None:
         message.processed_at = None
         fields.append("processed_at")

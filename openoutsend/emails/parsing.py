@@ -2,9 +2,8 @@
 """Reading an RFC-5322 message. No database, no network, no opinions.
 
 Everything here is a pure function of bytes, which is what makes the classifier
-re-runnable: improve a rule, bump ``CLASSIFIER_VERSION``, and every message ever
-received is re-read from the bytes we kept rather than from a mailbox that may no
-longer hold it.
+re-runnable: improve a rule and every message ever received can be read again from
+the bytes we kept rather than from a mailbox that may no longer hold it.
 """
 from __future__ import annotations
 

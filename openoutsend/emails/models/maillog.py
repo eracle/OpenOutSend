@@ -5,16 +5,15 @@ Every message our mailboxes emit or receive gets a row **before** anything
 decides what it is, and every answer a receiving server gives about a send gets
 its own row. That separation is the whole point of this module:
 
-> the record is complete, factual and append-only; the interpretation is derived,
-> versioned and recomputable.
+> the record is complete, factual and append-only; the interpretation is derived
+> and recomputable.
 
 While reading *was* deciding, a message the reader had no rule for left no trace:
 *unread* and *nothing to read* were the same state, so nine days of lost mail
 looked exactly like nine quiet days, and the only human reply an install ever
 received is not in its CRM. Here the bytes land first, ``kind`` is written by a
-pure pass over them (``emails/classify.py``), and improving the rules means
-bumping ``classifier_version`` and re-running over every message ever received —
-history is repaired, not just future mail.
+pure pass over them (``emails/classify.py``), and a corrected rule can be run by
+hand over every message ever received — history is repaired, not just future mail.
 
 Nothing here knows about deals, campaigns or leads. A stranger cold-mailing the
 box is a ``Thread`` with no deal: recorded, classified ``unrelated``, and not a
@@ -125,7 +124,7 @@ class Message(models.Model):
     # composed the body and it is already in ``body_text``.
     raw = models.BinaryField(null=True, blank=True)
     # Inbound: **derived** — the text/plain part with the quoted history stripped,
-    # rewritten whenever the classifier re-runs. Outbound: **authoritative** — what
+    # rewritten whenever the classifier reads the message. Outbound: **authoritative** — what
     # the agent composed, before the signature, opt-out and attribution lines,
     # which are identical on every send.
     body_text = models.TextField(blank=True, default="")
@@ -164,11 +163,9 @@ class Message(models.Model):
     folder = models.CharField(max_length=255, blank=True, default="")
     uid = models.PositiveBigIntegerField(null=True, blank=True)
     uidvalidity = models.PositiveBigIntegerField(null=True, blank=True)
-    # The interpretation, and which rules produced it. A row whose
-    # ``classifier_version`` is behind the current one is simply re-read.
+    # The interpretation. ``classified_at`` NULL = not read yet: the mail pass reads it.
     kind = models.CharField(max_length=16, choices=Kind.choices, blank=True, default="")
     classified_at = models.DateTimeField(null=True, blank=True)
-    classifier_version = models.PositiveSmallIntegerField(default=0)
     # NULL = **pending**: the message is stored and classified, and nothing has yet
     # acted on what it means (``emails/project.py``). This is the state that did not
     # exist, and whose absence let loss read as silence.
@@ -186,7 +183,7 @@ class Message(models.Model):
         ]
         indexes = [
             # The pending queues: classify walks one, project the other.
-            models.Index(fields=["classifier_version", "classified_at"]),
+            models.Index(fields=["classified_at"]),
             models.Index(fields=["processed_at"]),
             # The conversation read, and the send ledger.
             models.Index(fields=["thread", "sent_at"]),

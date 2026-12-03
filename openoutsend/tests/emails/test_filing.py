@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
-from openoutsend.emails.classify import classify_pending
+from openoutsend.emails.classify import classify, classify_pending
 from openoutsend.emails.filing import file_message
 from openoutsend.emails.models import Kind, Message, Thread
 from openoutsend.emails.sync import mirror
@@ -123,8 +123,7 @@ class TestFiling:
         _received(box, message(7, to=SENDER, sender=CUSTOMER))
         filed = file_message("m7@corp.com", "sample-7")
 
-        with patch("openoutsend.emails.classify.CLASSIFIER_VERSION", 99):
-            classify_pending()
+        classify(filed)
 
         filed.refresh_from_db()
         assert (filed.kind, filed.thread_id) == (Kind.HUMAN_REPLY, deal.thread_id)

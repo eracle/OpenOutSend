@@ -170,7 +170,7 @@ class TestTheJobsAreIndependent:
         _pass(box, message(7, to=SENDER, sender="p@corp.com", references=f"<{ROOT}>"))
 
         Message.objects.filter(direction="in").update(
-            kind="", classifier_version=0, processed_at=None)
+            kind="", classified_at=None, processed_at=None)
         with patch("openoutsend.emails.sync._connect", side_effect=OSError("no route")):
             mirrored, classified, projected = run_mail_pass()
 

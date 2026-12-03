@@ -32,13 +32,13 @@ class MessageAdmin(admin.ModelAdmin):
     """The log, read-only.
 
     Read-only on purpose: the record is what happened, and an editable record is
-    a record of what somebody last thought. To change a *reading*, bump
-    ``classify.CLASSIFIER_VERSION`` and let the pass re-run over the bytes.
+    a record of what somebody last thought. To change a *reading*, fix the rule and
+    run ``classify.classify`` over the stored messages.
     """
 
     list_display = ("sent_at", "direction", "kind", "from_address", "to_address",
                     "subject", "processed_at")
-    list_filter = ("direction", "kind", "mailbox", "classifier_version")
+    list_filter = ("direction", "kind", "mailbox")
     search_fields = ("message_id", "from_address", "to_address", "subject")
     date_hierarchy = "sent_at"
     raw_id_fields = ("thread", "owner")
