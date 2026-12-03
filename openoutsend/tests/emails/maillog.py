@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from django.utils import timezone
 
+from openoutsend.emails.classify import CLASSIFIER_VERSION
 from openoutsend.emails.models import (
     DeliveryEvent,
     Direction,
@@ -60,7 +61,7 @@ def outbound(box, *, thread=None, to="lead@acme.com", message_id=None,
         sent_at=now,
         kind=Kind.OUTBOUND,
         classified_at=now,
-        classifier_version=1,
+        classifier_version=CLASSIFIER_VERSION,
         processed_at=now,
     )
 
@@ -84,7 +85,7 @@ def inbound(box, *, thread=None, sender="lead@acme.com", message_id=None,
         references_ids=references or [],
         kind=kind,
         classified_at=now,
-        classifier_version=1,
+        classifier_version=CLASSIFIER_VERSION,
         processed_at=now if processed else None,
     )
 

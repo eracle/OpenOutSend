@@ -29,7 +29,8 @@ DAEMON_BOUNCE_BODY = (
 
 
 def message(uid, *, to, sender, subject="Re: Hi", body="Sure, happy to chat.",
-            message_id=None, references=None, in_reply_to=None, headers=()):
+            message_id=None, references=None, in_reply_to=None, headers=(),
+            content_type="text/plain"):
     """One inbox message, as ``(uid, raw bytes)``."""
     lines = [
         f"From: {sender}",
@@ -37,7 +38,7 @@ def message(uid, *, to, sender, subject="Re: Hi", body="Sure, happy to chat.",
         f"Subject: {subject}",
         f"Message-ID: {message_id or f'<m{uid}@corp.com>'}",
         "Date: Mon, 16 Mar 2026 10:00:00 +0000",
-        "Content-Type: text/plain; charset=utf-8",
+        f"Content-Type: {content_type}; charset=utf-8",
     ]
     if references:
         lines.append(f"References: {references}")

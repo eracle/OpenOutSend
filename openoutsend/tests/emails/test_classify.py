@@ -91,6 +91,17 @@ class TestKinds:
         row = Message.objects.get(direction="in")
         assert row.body_text == "My answer."
 
+    def test_an_html_only_reply_is_stored_with_its_words(self):
+        box = _box()
+        maillog.outbound(box, to="p@corp.com", message_id="root@infra.com")
+        _mirror(box, message(7, to=SENDER, sender="p@corp.com", references="<root@infra.com>",
+                             body="<div>A wider brief.</div>", content_type="text/html"))
+
+        classify_pending()
+
+        row = Message.objects.get(direction="in")
+        assert (row.kind, row.body_text) == (Kind.HUMAN_REPLY, "A wider brief.")
+
 
 @pytest.mark.django_db
 class TestVersioning:

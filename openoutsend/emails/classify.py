@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 # Bump this when a rule below changes. Every row behind it is re-read on the next
 # pass, and a row whose verdict moves is marked pending again so the projection is
 # redone from the corrected reading.
-CLASSIFIER_VERSION = 1
+CLASSIFIER_VERSION = 2
 
 # Where an NDR comes from. The local part is what is stable across providers —
 # the domain is the receiver's, not a fixed one.

@@ -12,6 +12,7 @@ import email
 import hashlib
 import re
 from email.message import Message as EmailMessage
+from html.parser import HTMLParser
 from email.utils import parseaddr, parsedate_to_datetime
 
 from django.utils import timezone
@@ -116,26 +117,41 @@ def sent_at(msg: EmailMessage):
 
 
 def body_text(msg: EmailMessage) -> str:
-    """The text/plain body, stripped of the quoted reply history.
+    """The body as plain text, stripped of the quoted reply history.
 
-    Prefers the first ``text/plain`` part (skipping attachments); the whole
-    payload is the fallback for a non-multipart message. Quoted history is
-    trimmed so the history the agent reads holds only the lead's new words.
+    Prefers the first ``text/plain`` part (skipping attachments). A message with
+    none, as some webmail clients send, gives its first ``text/html`` part with
+    the markup taken out: every reader of a reply (the classifier, the agent, a
+    model judging it) sees only ``body_text``, so a body left empty here reaches
+    them as a reply that says nothing. Quoted history is trimmed so the history
+    the agent reads holds only the lead's new words.
     """
-    return _strip_quoted(_first_text_plain(msg))
+    return _strip_quoted(_body(msg))
 
 
-def _first_text_plain(msg: EmailMessage) -> str:
-    """The decoded text/plain payload, or the bare payload for a simple message."""
-    if msg.is_multipart():
-        for part in msg.walk():
-            if part.get_content_type() != "text/plain":
-                continue
-            if "attachment" in (part.get("Content-Disposition") or "").lower():
-                continue
-            return _decode(part)
-        return ""
-    return _decode(msg)
+def _body(msg: EmailMessage) -> str:
+    """The decoded text/plain body, else the text/html one as text, else ""."""
+    if not msg.is_multipart():
+        return _as_text(msg)
+    part = _first_part(msg, "text/plain") or _first_part(msg, "text/html")
+    return _as_text(part) if part is not None else ""
+
+
+def _first_part(msg: EmailMessage, content_type: str) -> EmailMessage | None:
+    """The first part of *content_type* that isn't an attachment."""
+    for part in msg.walk():
+        if part.get_content_type() != content_type:
+            continue
+        if "attachment" in (part.get("Content-Disposition") or "").lower():
+            continue
+        return part
+    return None
+
+
+def _as_text(part: EmailMessage) -> str:
+    """A part's payload as text: decoded, and without markup if it is HTML."""
+    text = _decode(part)
+    return html_to_text(text) if part.get_content_type() == "text/html" else text
 
 
 def _decode(part: EmailMessage) -> str:
@@ -148,6 +164,50 @@ def _decode(part: EmailMessage) -> str:
         return payload.decode(charset, errors="replace")
     except LookupError:
         return payload.decode("utf-8", errors="replace")
+
+
+# Tags that start a new line of text. Every other tag runs inline.
+_BLOCK_TAGS = frozenset({
+    "address", "article", "blockquote", "br", "dd", "div", "dl", "dt", "footer",
+    "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "li", "ol", "p", "pre",
+    "section", "table", "td", "th", "tr", "ul",
+})
+# Tags whose content is never shown to a reader.
+_HIDDEN_TAGS = frozenset({"head", "script", "style", "title"})
+
+
+class _TextOfHTML(HTMLParser):
+    """Collects the text a mail client shows, a line per block."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.pieces: list[str] = []
+        self._hidden = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in _HIDDEN_TAGS:
+            self._hidden += 1
+        elif tag in _BLOCK_TAGS:
+            self.pieces.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag in _HIDDEN_TAGS:
+            self._hidden = max(0, self._hidden - 1)
+        elif tag in _BLOCK_TAGS:
+            self.pieces.append("\n")
+
+    def handle_data(self, data):
+        if not self._hidden:
+            self.pieces.append(data)
+
+
+def html_to_text(markup: str) -> str:
+    """The text an HTML body shows: a line per block, spaces collapsed, no empty lines."""
+    parser = _TextOfHTML()
+    parser.feed(markup)
+    parser.close()
+    lines = (" ".join(line.split()) for line in "".join(parser.pieces).splitlines())
+    return "\n".join(line for line in lines if line)
 
 
 # Common reply-quote openers: "On <date>, <name> wrote:" and its localized kin,
