@@ -159,7 +159,8 @@ included, or ends the conversation and says why. **Five working days of silence 
 nudges between steps: a second touch is a second step file.
 
 **Asking to stop is honoured by code, on any step.** Every email's footer names the way out. A reply
-whose own text carries the word `stop` suppresses the address when the mail pass reads it, and so
+whose own text carries the footer's word (`stop`, unless `OUTSEND_OPT_OUT_WORD` says otherwise)
+suppresses the address when the mail pass reads it, and so
 does mail to the unsubscribe alias. Any other wording is read by the model in the conversation.
 
 Working days are Monday–Friday, and first emails wait for them too;
@@ -342,6 +343,7 @@ The environment is the operator seam — the only way in a timer has:
 | `OUTSEND_MAILBOX_ADDRESS` / `OUTSEND_MAILBOX_PASSWORD` | the box to send from, and its **app password** — a Google box rejects the login password |
 | `OUTSEND_SMTP_HOST` / `OUTSEND_SMTP_PORT` / `OUTSEND_IMAP_HOST` / `OUTSEND_IMAP_PORT` | only for a box that is not on Google Workspace; those four default to Gmail's and are never prompted for |
 | `OUTSEND_SIGNATURE` | the sign-off appended to every send from that box; empty declines one for good |
+| `OUTSEND_OPT_OUT_WORD` / `OUTSEND_OPT_OUT_LINE` | the footer's exit: the word a reply may carry to be suppressed, and the sentence that offers it. Both are English by default; a reworded line **must** keep the word in quotes, or `check` stops the run — the quotes are how a reply that quotes us back is told from one that asks to stop |
 | `OUTSEND_TRANSPORT` | `mailbox` (the default) or `resend` — see *Sending through Resend* |
 | `OUTSEND_RESEND_API_KEY` | a resend install's **full-access** key, in place of `OUTSEND_MAILBOX_PASSWORD` |
 | `OUTSEND_DAILY_CAP` | a resend install's first contacts per day; 50 by default |

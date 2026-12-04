@@ -13,6 +13,7 @@ with fixed credentials to repair a dead box.
 from __future__ import annotations
 
 import logging
+import os
 import smtplib
 from email.message import EmailMessage
 from email.utils import make_msgid
@@ -254,6 +255,33 @@ def _sign(body: str, signature: str | None) -> str:
 OPT_OUT_WORD = "stop"
 OPT_OUT_LINE = f"Not interested? Reply \"{OPT_OUT_WORD}\" and I won't write again."
 
+# Every quote mark a client might have wrapped the word in: ASCII, typographic, and
+# the CJK corner and lenticular brackets. Which marks they are is the client's to
+# choose; that there are marks at all is what ``emails/project.py`` reads as ours.
+OPT_OUT_QUOTES = "\"'`“”‘’「」『』【】《》"
+
+
+def opt_out_word() -> str:
+    """The word every footer asks the recipient to answer with.
+
+    ``OUTSEND_OPT_OUT_WORD`` replaces it, for a language whose exit is not the
+    English "stop". Read on each call rather than once at import: this is the word
+    ``emails/project.py`` matches a reply against, and a footer written in one
+    language while the match hunts for another's is a suppression that never fires.
+    """
+    return (os.environ.get("OUTSEND_OPT_OUT_WORD") or "").strip() or OPT_OUT_WORD
+
+
+def opt_out_line() -> str:
+    """The sentence itself, as the recipient reads it.
+
+    ``OUTSEND_OPT_OUT_LINE`` replaces the built-in one whole. Whatever it says,
+    ``opt_out_word()`` must appear in it **in quotes**: those quotes are the only
+    thing that tells our invitation apart from a reply quoting us back. A line that
+    breaks this is refused by ``first_run`` rather than sent.
+    """
+    return (os.environ.get("OUTSEND_OPT_OUT_LINE") or "").strip() or OPT_OUT_LINE
+
 
 def _opt_out(body: str) -> str:
     """Append the visible opt-out line, after the signature and before the attribution.
@@ -267,9 +295,11 @@ def _opt_out(body: str) -> str:
     **The quoted word is load-bearing.** `emails/project.py` matches it in a reply's
     own text before any model is consulted, so the one wording this asks for is
     honoured by code rather than by inference, on whichever step it answers. Reword
-    the sentence freely; keep ``OPT_OUT_WORD`` the word it quotes.
+    the sentence freely (``OUTSEND_OPT_OUT_LINE``); keep ``opt_out_word()`` the word
+    it quotes, and keep it quoted — the quotes are what tell apart an invitation of
+    ours from something the recipient actually wrote.
     """
-    return f"{body.rstrip()}\n\n{OPT_OUT_LINE}\n"
+    return f"{body.rstrip()}\n\n{opt_out_line()}\n"
 
 
 UNSUBSCRIBE_LINE = "Not interested? Unsubscribe here and I won't write again: {url}"
