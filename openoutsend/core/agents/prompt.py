@@ -1,23 +1,42 @@
-# openoutsend/core/agents/prompt.py
-"""Jinja plumbing + the frame every message is written inside.
+"""The frame every message is written inside, and the Jinja plumbing that renders it.
 
-The frame (``frame.j2``) is the system prompt around every message: who is writing,
-the product, what we know about the lead. Its one rule is the one every message shares:
-carry something genuine from the past with this person. Every other rule comes with
-each prompt (a step file, a sequence's conversation prompt), so one frame serves every
-kind of message. ``core.agents.outreach`` puts the history and a step's prompt after
-it; a conversation's turn reads it ahead of its own prompt (``leads/conversing.py``).
+The frame (``frame.j2``) is the system prompt of every call that writes to a person: a
+step of a sequence, a turn of a conversation, a follow-up, in any machine. It is a
+template, rendered fresh for each call from two sets of variables:
+
+- **What the library knows about anybody it writes to**, read off the store by their
+  address: who is writing, today's date, the facts their own messages taught
+  (``emails/facts.py``), how many days ago we last wrote and how many of our emails in a
+  row went unanswered (``emails/contacts.timeline``).
+- **What the machine knows about its entity** (``MailMachine(variables=)``): a function
+  of the entity, called at each render and never stored. A deal's are the install's
+  product, campaign and booking link and the lead's profile
+  (``core/agents/outreach.deal_variables``). They are not facts about the person and
+  never enter the fact sheet.
+
+A machine with a block of its own to add declares a template that extends the frame
+(``MailMachine(frame=)``) and fills ``{% block machine %}``.
+
+The frame holds the rules every message shares: the Mom Test strategy, what the writer
+can and cannot do, and how a message reads. What one message is for comes with its own
+prompt (a step file, a conversation's prompt), after the history.
 """
 from __future__ import annotations
+
+from datetime import datetime
 
 import jinja2
 
 from openoutsend.core.conf import PROMPTS_DIR
-from openoutsend.core.config import SiteConfig
-from openoutsend.core.operator import seller_full_name
-from openoutsend.leads.summaries import facts_of
 
-_ENV = jinja2.Environment(loader=jinja2.FileSystemLoader(str(PROMPTS_DIR)))
+FRAME = "frame.j2"
+
+_ENV = jinja2.Environment(
+    loader=jinja2.FileSystemLoader(str(PROMPTS_DIR)),
+    trim_blocks=True,
+    lstrip_blocks=True,
+    keep_trailing_newline=False,
+)
 
 
 def render(template_name: str, **context) -> str:
@@ -25,29 +44,51 @@ def render(template_name: str, **context) -> str:
     return _ENV.get_template(template_name).render(**context)
 
 
-def base_context(deal) -> dict:
-    """The frame's variables: the install's config, the operator, and the lead.
+def frame_for(address: str, variables: dict | None = None, *, template: str | None = None,
+              now: datetime | None = None) -> str:
+    """The system prompt a message to the person at *address* is written inside.
 
-    Four of the five come from the install's own config and the operator. The fifth
-    is what we know about the person: the facts extracted from the raw
-    ``profile_text`` the pipe carried (``leads/summaries.py``), falling back to that
-    text itself if the extraction has not run — the same information either way, and
-    a lead is never described to the agent as *(none yet)* while the sentences are
-    sitting in the row.
+    *variables* are the machine's own, laid over the library's. *template* is the source
+    of a template that extends ``frame.j2``; left out, the frame itself is rendered.
     """
-    config = SiteConfig.load()
+    from django.utils import timezone
+
+    context = {**library_variables(address, now or timezone.now()), **(variables or {})}
+    chosen = _ENV.from_string(template) if template else _ENV.get_template(FRAME)
+    return chosen.render(**context).strip()
+
+
+def library_variables(address: str, now: datetime) -> dict:
+    """What the frame says about anybody: the writer, the date, their facts and the pace."""
+    from openoutsend.emails.contacts import timeline
+    from openoutsend.emails.facts import facts_about
+
+    days, unanswered = pace(timeline(address), now)
     return {
-        "self_name": seller_full_name(),
-        "product_docs": config.product_docs or "",
-        "campaign_target": config.campaign_target or "",
-        "booking_link": config.booking_link or "",
-        "profile_summary": _format_profile(deal.lead),
+        "self_name": _writer(),
+        "today": now.strftime("%Y-%m-%d"),
+        "conversation_facts": facts_about(address),
+        "days_since_our_last_email": days,
+        "unanswered_in_a_row": unanswered,
     }
 
 
-def _format_profile(lead) -> str:
-    """The lead's facts as bullets, or the raw profile text, or an admission of nothing."""
-    facts = facts_of(lead.profile_summary)
-    if facts:
-        return "\n".join(f"- {fact}" for fact in facts)
-    return lead.profile_text or "(nothing on file)"
+def pace(turns: list, now: datetime) -> tuple[int | None, int]:
+    """How many days ago we last wrote in *turns*, and how many of our emails in a row
+    went unanswered since they last wrote. ``(None, 0)`` when we never wrote."""
+    ours = [turn for turn in turns if turn.is_outbound]
+    if not ours:
+        return None, 0
+    unanswered = 0
+    for turn in reversed(turns):
+        if not turn.is_outbound:
+            break
+        unanswered += 1
+    return max((now - ours[-1].sent_at).days, 0), unanswered
+
+
+def _writer() -> str:
+    """The operator's full name, or ``""`` in a store with no operator."""
+    from openoutsend.core.operator import get_active_user, seller_full_name
+
+    return seller_full_name() if get_active_user() else ""

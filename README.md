@@ -222,7 +222,7 @@ outsend send --sequence after-a-demo                    # or in this one alone
 - **A folder can say how its conversation is held**, in one more file,
   `conversation[-<days>d].prompt.j2`: the prompt the model answers replies from after the last step,
   rendered like a step, and the working days of silence that close the conversation. Without it the
-  built-in prompt, written for cold outreach, and five days. It is read only by an install that
+  built-in prompt, which says when a conversation ends, and five days. It is read only by an install that
   holds conversations (`OUTSEND_CONVERSATIONS=on`).
 - **A step removed or renumbered while deals rest on it** leaves them in a state the folder no longer
   has. The pass names each such deal and stops, rather than guess where it belongs.

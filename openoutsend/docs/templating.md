@@ -10,4 +10,4 @@ A step's email is written by one call (`core/agents/outreach.py`, `write_email`)
 
 The agent never decides *when* to speak, only what to say. A deal becomes actionable because a reply arrived or a step's days have passed, read from the deal's state and the time of its last move, never from a countdown the agent re-arms. There is no `wait` action and no interval to choose.
 
-The frame lives in `core/templates/prompts/frame.j2` and its variables are assembled in `core/agents/prompt.py`. See [Template Variables](./template-variables.md) for what it receives.
+The frame lives in `core/templates/prompts/frame.j2` and is rendered by `core/agents/prompt.py`, from the library's variables and the machine's own. See [Template Variables](./template-variables.md) for what it receives.

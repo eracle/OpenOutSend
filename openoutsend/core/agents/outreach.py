@@ -13,10 +13,14 @@ for the words. Whether a conversation goes on or ends is asked once the steps ha
 gone, of the turn that answers a reply (``leads/conversing.py``).
 
 **The rules live in the prompts, not in a check after the fact.** The frame carries
-only the one every message shares (something genuine from the past), so a step that
-needs a link just says so, and cold's word ceiling and no-link rule sit in cold's own
+the ones every message shares (the Mom Test strategy, what the writer can do, how a
+message reads; ``core/agents/prompt.py``), and what one step is for sits in its own
 prompt. There is no generator-side validation of content and no retry; a draft is sent
 as written.
+
+**The model is asked for a short message, not an email.** Asked for an email it writes
+a business letter; asked for what it would write on LinkedIn it writes like a person.
+The message is sent as the email's body.
 
 Single LLM call with structured output — no tool-calling loop.
 """
@@ -29,7 +33,7 @@ from pydantic import BaseModel, Field
 from pydantic_ai import Agent
 
 from openoutsend.core.agents.history import history
-from openoutsend.core.agents.prompt import base_context, render
+from openoutsend.core.agents.prompt import frame_for
 from openoutsend.core.llm import get_llm_model, run_agent_sync
 from openoutsend.emails.facts import bring_up_to_date
 
@@ -48,7 +52,11 @@ class Email(BaseModel):
     )
     message: str = Field(
         min_length=1,
-        description="The email to send. A few short sentences, no signature.",
+        description=(
+            "A short message, as you would write it on LinkedIn to someone you are getting "
+            "to know: 1-3 sentences, casual, warm. No greeting or sign-off, no signature. "
+            "It is sent as the email's body."
+        ),
     )
 
 
@@ -80,8 +88,37 @@ def write_email(deal, prompt: str, *, opener: bool = False) -> Email:
 
 def render_frame(deal) -> str:
     """The system prompt every message to *deal*'s lead is written inside."""
-    return render("frame.j2", **base_context(deal),
-                  today=timezone.now().strftime("%Y-%m-%d"))
+    return frame_for(deal.lead.email, deal_variables(deal))
+
+
+def deal_variables(deal) -> dict:
+    """What a deal's machine adds to the frame: the install's product, campaign and
+    booking link, and the lead's profile.
+
+    The profile is the facts extracted from the raw ``profile_text`` the pipe carried
+    (``leads/summaries.py``), falling back to that text itself if the extraction has
+    not run: the same information either way, and a lead is never described to the
+    agent as unknown while the sentences are sitting in the row.
+    """
+    from openoutsend.core.config import SiteConfig
+
+    config = SiteConfig.load()
+    return {
+        "product_docs": config.product_docs or "",
+        "campaign_target": config.campaign_target or "",
+        "booking_link": config.booking_link or "",
+        "profile_summary": _format_profile(deal.lead),
+    }
+
+
+def _format_profile(lead) -> str:
+    """The lead's facts as bullets, or the raw profile text, or an admission of nothing."""
+    from openoutsend.leads.summaries import facts_of
+
+    facts = facts_of(lead.profile_summary)
+    if facts:
+        return "\n".join(f"- {fact}" for fact in facts)
+    return lead.profile_text or "(nothing on file)"
 
 
 def asked(prompt: str) -> str:

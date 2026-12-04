@@ -44,23 +44,72 @@ class TestTheFrame:
         assert "Senior engineer at Acme Corp." in frame
         assert f"Today is {timezone.now():%Y-%m-%d}" in frame
 
-    def test_it_carries_no_step_rules_of_its_own(self, deal):
-        """The rules come with each prompt, so a step that needs a link can just say so."""
+    def test_it_carries_the_rules_every_message_shares_and_no_step_rules(self, deal):
+        """Mom Test and the honesty rules are the frame's; a step's own (cold's no-link
+        rule) come with its prompt, so a step that needs a link can just say so."""
         from openoutsend.core.agents.outreach import render_frame
 
         frame = render_frame(deal)
 
+        assert "You follow the Mom Test method." in frame
+        assert "Never volunteer the product, and never ask for a meeting." in frame
+        assert "Never claim to have done something outside this conversation" in frame
         assert "No link of any kind" not in frame
-        assert "Mom Test" not in frame
+
+    def test_it_asks_for_a_short_message_as_on_linkedin_not_for_an_email(self, deal):
+        from openoutsend.core.agents.outreach import Email, render_frame
+
+        asked_for = "as you would write it on LinkedIn to someone you are getting to know: 1-3 sentences"
+
+        assert asked_for in render_frame(deal)
+        assert asked_for in Email.model_fields["message"].description
 
     def test_it_asks_every_message_for_something_genuine_and_sourced(self, deal):
-        """The one rule every message shares: a real thing from the past, never an invented one."""
+        """A real thing from the past, never an invented one."""
         from openoutsend.core.agents.outreach import render_frame
 
         frame = render_frame(deal)
 
-        assert "## Write Like Someone Who Knows Them" in frame
+        assert "Carry one genuine thing from your past with this person" in frame
         assert "rather than fake familiarity" in frame
+
+    def test_it_shows_what_their_own_messages_taught(self, deal):
+        from openoutsend.core.agents.outreach import render_frame
+        from openoutsend.emails.models import Fact
+
+        assert "## What They Have Told Us\n(nothing yet)" in render_frame(deal)
+
+        box = maillog.mailbox()
+        told = maillog.inbound(box, sender=deal.lead.email, body="We are forty people.")
+        Fact.objects.create(contact=told.contact, text="Their team is 40 people.", learned_at=timezone.now())
+
+        assert "## What They Have Told Us\n- Their team is 40 people." in render_frame(deal)
+
+    def test_it_says_how_long_ago_we_wrote_and_how_many_went_unanswered(self, deal):
+        from openoutsend.core.agents.outreach import render_frame
+
+        assert "You last wrote to them" not in render_frame(deal)
+
+        box = maillog.mailbox()
+        thread = Thread.objects.create(mailbox=box)
+        now = timezone.now()
+        maillog.outbound(box, thread=thread, to=deal.lead.email, sent_at=now - timedelta(days=9))
+        maillog.inbound(box, thread=thread, sender=deal.lead.email, sent_at=now - timedelta(days=8))
+        maillog.outbound(box, thread=thread, to=deal.lead.email, sent_at=now - timedelta(days=7))
+        maillog.outbound(box, thread=thread, to=deal.lead.email, sent_at=now - timedelta(days=3))
+
+        assert ("You last wrote to them 3 day(s) ago. "
+                "You have sent 2 email(s) in a row without a reply.") in render_frame(deal)
+
+    def test_a_section_with_nothing_to_say_is_left_out(self, operator):
+        """A machine that declares no product or profile (not a deal's) gets a frame without them."""
+        from openoutsend.core.agents.prompt import frame_for
+
+        frame = frame_for("someone@example.com")
+
+        assert "## Our Product/Service" not in frame and "## What We Know About Them" not in frame
+        assert "how they handle the problem we work on today" in frame
+        assert "propose a couple of concrete times" in frame
 
     def test_an_unextracted_lead_falls_back_to_the_raw_profile_text(self, site_config):
         """The facts are a cache over ``profile_text``; until it is built, the text itself goes in."""
@@ -247,7 +296,7 @@ class TestTheColdOpener:
         assert "No link of any kind" in prompt
         assert "No meeting request" in prompt
         assert "At most 75 words" in prompt
-        assert "You follow the Mom Test method." in prompt
+        assert "never volunteer the product and never ask for a meeting" in prompt
 
     def test_an_install_with_no_lines_still_renders_an_opener(self, deal):
         assert "one genuine discovery question" in self._render(deal, None)

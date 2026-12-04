@@ -26,8 +26,8 @@ In an install that holds conversations (``conf.conversations``), a deal rests in
 conversation after the last step (``leads/lifecycle.py``), where the model answers
 whoever wrote back. This file is the prompt it answers from, rendered
 with the same fields as a step, and ``<days>d`` is how many business days of silence
-close the conversation. A folder without the file gets the built-in prompt, written for
-cold outreach (``leads/conversing.py``), and the built-in gap
+close the conversation. A folder without the file gets the built-in prompt, which says
+when a conversation ends (``leads/conversing.py``), and the built-in gap
 (``conf.CONVERSATION_CLOSES_AFTER_BUSINESS_DAYS``), which is also the gap of a file
 that names none.
 

@@ -283,24 +283,25 @@ def given_to_the_model(deal) -> str:
 
 def test_the_model_is_given_the_frame_the_whole_thread_and_the_built_in_prompt(deal):
     they_wrote(deal, body="The third one, she left that company.")
+    frame = render_frame(deal)
 
     prompt = given_to_the_model(deal)
 
-    assert render_frame(deal) in prompt
-    assert OPENER in prompt
+    assert prompt.startswith(frame)
     assert "THEY WROTE:\n[" in prompt and "]\nThe third one, she left that company." in prompt
     assert prompt.endswith(conversing.BUILT_IN_PROMPT)
-    assert prompt.index(OPENER) < prompt.index("THEY WROTE:") < prompt.index(render_frame(deal))
+    assert len(frame) < prompt.index(OPENER) < prompt.index("THEY WROTE:")
 
 
 def test_a_folders_conversation_prompt_is_rendered_with_the_deals_fields(box, lead, tmp_path):
     name = _folder(tmp_path, "relaunch", **{"conversation-7d.prompt.j2": OWN_PROMPT})
     deal = in_conversation(box, lead, name, fields={"product": "payroll audits"})
     they_wrote(deal)
+    frame = render_frame(deal)
 
     prompt = given_to_the_model(deal)
 
-    assert render_frame(deal) in prompt
+    assert prompt.startswith(frame)
     assert OPENER in prompt and "THEY WROTE:" in prompt
     assert prompt.endswith("Answer Asha about payroll audits. End it once they name a country.")
     assert conversing.BUILT_IN_PROMPT not in prompt

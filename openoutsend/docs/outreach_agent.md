@@ -35,9 +35,9 @@ awaiting_E<k>  ── the step's day comes ──▶  sending_E<k>  ── a box
 ## The prompts
 
 - **A sequence step**: a step file (`core/sequences.py`). An `.email.j2` step never reaches the model: it is sent as written. Cold's only step is `sequences/cold/E0-opener.prompt.j2`, which carries the cold rules (75 words, no link, no meeting request, sourced claims only) and draws the move from the prompt-line pool with `{{ prompt_line }}`.
-- **A conversation**: the frame, then the folder's own `conversation[-<days>d].prompt.j2`, rendered with the deal's fields. A folder without one gets `BUILT_IN_PROMPT` in `leads/conversing.py`, written for cold outreach: two modes, Discovery (the default, and where the model stays) and Pitching (only on an explicit pull). `<days>d` is how many business days of silence close the conversation; without it, `CONVERSATION_CLOSES_AFTER_BUSINESS_DAYS`.
+- **A conversation**: the folder's own `conversation[-<days>d].prompt.j2`, rendered with the deal's fields. A folder without one gets `BUILT_IN_PROMPT` in `leads/conversing.py`, which says when a conversation ends and with which outcome. `<days>d` is how many business days of silence close the conversation; without it, `CONVERSATION_CLOSES_AFTER_BUSINESS_DAYS`.
 
-**The rules live in the prompts.** The frame carries only the one every message shares (one genuine thing from the past with this person, or nothing), so a step that needs a link says so, and cold's word ceiling sits in cold's own prompt. There is no validation of content after the fact and no retry; a draft is sent as written.
+**The rules live in the prompts.** Both are written inside the frame, the system prompt of every call, which carries the rules every message shares: the Mom Test strategy in two modes, Discovery (the default, and where the model stays) and Pitching (only on an explicit pull), what the writer can do and must never claim, and how a message reads (short, as on LinkedIn, with one genuine thing from the past with this person, or nothing). What one message is for sits in its own prompt, and so does cold's word ceiling. There is no validation of content after the fact and no retry; a draft is sent as written.
 
 ## The history
 
@@ -69,6 +69,6 @@ A session can take a turn in the model's place, with no model key: `outsend send
 
 ## What the model knows about the lead
 
-`leads/summaries.py:materialize_profile_summary_if_missing(lead)` extracts a fact list from the lead's stored `profile_text` once, before the first prompt step. The frame shows those facts, or the raw text if the extraction has not run. The history replaces any summary of the conversation itself.
+`leads/summaries.py:materialize_profile_summary_if_missing(lead)` extracts a fact list from the lead's stored `profile_text` once, before the first prompt step. The frame shows those facts, or the raw text if the extraction has not run. Under them it shows what the lead's own messages taught: the fact sheet kept per contact and brought up to date before each call (`emails/facts.py`). The history holds the conversation itself, whole.
 
 See [Template Variables](./template-variables.md).

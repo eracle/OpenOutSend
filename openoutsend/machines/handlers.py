@@ -12,20 +12,22 @@ from pydantic_ai import Agent
 
 from openoutsend.errors import OutsendError
 
+# What a turn is asked for, after the frame every message is written inside
+# (`core/agents/prompt.py`), which the machine renders for the entity at each call.
 TURN_INSTRUCTIONS = """\
-You are handling one email conversation. The emails so far are the conversation above: yours are the ones you sent, theirs are what they wrote. Read them, then the instructions that come last, and decide the next move.
+## Your move
 
-- To answer and keep the conversation open, set `to` to `{state}` and write `message`: the plain text of the email, with no subject line and no signature.
-- To end the conversation, set `to` to one of the other states. Nothing is sent then.
+Read the messages so far, then the instructions that come last, and decide the next move.
 
-You can only send email in this thread. Never claim to have done anything outside it."""
+- To answer and keep the conversation open, set `to` to `{state}` and write `message`: a short message as described under How to Write, with no subject line and no signature.
+- To end the conversation, set `to` to one of the other states. Nothing is sent then."""
 
 FOLLOW_UP_INSTRUCTIONS = """\
-You are handling one email conversation. The emails so far are the conversation above: yours are the ones you sent, theirs are what they wrote. Nothing has arrived since the last one. Read them, then the instructions that come last, and write the next follow-up.
+## Your move
 
-Set `to` to `{state}` and write `message`: the plain text of the email, with no subject line and no signature.
+Nothing has arrived since the last message. Read the messages so far, then the instructions that come last, and write the next follow-up.
 
-You can only send email in this thread. Never claim to have done anything outside it."""
+Set `to` to `{state}` and write `message`: a short message as described under How to Write, with no subject line and no signature."""
 
 
 class Turn(Decision):
@@ -38,7 +40,11 @@ class Turn(Decision):
     to: States
     message: str | None = Field(
         default=None,
-        description="The email to send, when `to` keeps the conversation open. Leave empty when it ends.",
+        description=(
+            "The message to send, when `to` keeps the conversation open: 1-3 sentences, as you "
+            "would write it on LinkedIn to someone you are getting to know. It is sent as the "
+            "email's body. Leave empty when the conversation ends."
+        ),
     )
 
 
@@ -222,15 +228,15 @@ class Recheck(Wait):
     def _turn(self, state, follow_up: int | None) -> Decide:
         """The `Decide` that answers in *state*, or writes its follow-up number *follow_up*."""
         if (state, follow_up) not in self._turns:
-            instructions = FOLLOW_UP_INSTRUCTIONS if follow_up else TURN_INSTRUCTIONS
+            asks = (FOLLOW_UP_INSTRUCTIONS if follow_up else TURN_INSTRUCTIONS).format(state=state.value)
             agent = Agent(
                 None,
                 output_type=_staying_needs_a_message(state, Turn if follow_up else self.schema),
-                instructions=instructions.format(state=state.value),
+                instructions=asks,
                 defer_model_check=True,
             )
             self._turns[state, follow_up] = ModelTurn(
-                state, follow_up, prompt=lambda entity: self._model_prompt(entity, follow_up),
+                state, follow_up, asks=asks, prompt=lambda entity: self._model_prompt(entity, follow_up),
                 agent=agent, effect=lambda entity, decision: self._sent(entity, decision, state),
             )
         return self._turns[state, follow_up]
@@ -268,10 +274,12 @@ class ModelTurn(Decide):
     """A conversation's `Decide`, asked of this install's own model (`core/llm.py`),
     chosen when it runs. One that writes a follow-up is offered only its own state."""
 
-    def __init__(self, state, follow_up: int | None, **options):
+    def __init__(self, state, follow_up: int | None, *, asks: str, **options):
         super().__init__(**options)
         self.state = state
         self.follow_up = follow_up
+        self.asks = asks
+        """The agent's own instructions: what the turn decides."""
 
     @property
     def decided_by(self) -> str:
@@ -281,17 +289,22 @@ class ModelTurn(Decide):
         return f"llm:{model.system}:{model.model_name}"
 
     def ask(self, prompt, entity, schema):
-        """Put *prompt* to the install's model, after everything that passed with the entity
-        as its message history, once the facts about them are up to date with what they wrote."""
+        """Put *prompt* to the install's model, inside the machine's frame for the entity and
+        after everything that passed with them as its message history, once the facts about
+        them are up to date with what they wrote."""
         from openoutsend.core.llm import get_llm_model, run_agent_sync
         from openoutsend.emails.facts import bring_up_to_date
         from openoutsend.machines.machine import running
 
-        bring_up_to_date(running().address(entity))
-        run = self.agent.run(prompt, deps=entity, output_type=schema, model=get_llm_model(),
-                             message_history=running().conversation(entity) or None,
-                             model_settings={"timeout": 60})
-        return run_agent_sync(run).output
+        machine = running()
+        bring_up_to_date(machine.address(entity))
+        # The frame goes ahead of the agent's own instructions, which say what the turn decides.
+        framed = [machine.frame(entity), self.asks]
+        with self.agent.override(instructions=framed):
+            run = self.agent.run(prompt, deps=entity, output_type=schema, model=get_llm_model(),
+                                 message_history=machine.conversation(entity) or None,
+                                 model_settings={"timeout": 60})
+            return run_agent_sync(run).output
 
     def run(self, entity, targets: tuple):
         return self._logged(super().run(entity, self._offered(targets)))
@@ -310,12 +323,14 @@ class ModelTurn(Decide):
 
     @staticmethod
     def written_out(entity, prompt: str) -> str:
-        """*prompt* after everything that passed with the entity, as text: what a session
-        reads in the model's place."""
+        """*prompt* after the machine's frame for the entity (the facts about them in it)
+        and everything that passed with them, as text: what a session reads in the model's
+        place."""
         from openoutsend.machines.machine import running
 
-        so_far = running().transcript(entity) or "Nothing has passed with them yet."
-        return f"## Everything so far\n\n{so_far}\n\n{prompt}"
+        machine = running()
+        so_far = machine.transcript(entity) or "Nothing has passed with them yet."
+        return f"{machine.frame(entity)}\n\n## Everything so far\n\n{so_far}\n\n{prompt}"
 
     def _offered(self, targets: tuple) -> tuple:
         return (self.state,) if self.follow_up else targets

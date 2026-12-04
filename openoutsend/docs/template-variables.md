@@ -1,17 +1,35 @@
 # Prompt Context Reference
 
-This describes what the outreach agent is given. Every call has two parts: the **frame**, `core/templates/prompts/frame.j2`, as the system prompt, with its variables assembled in **`core/agents/prompt.py`** (`base_context`); then the **history** with the lead as the call's message history, and last the **user message**, the prompt for this email (`core/agents/outreach.py`, `write_email`).
+This describes what the outreach agent is given. Every call has three parts: the **frame**, `core/templates/prompts/frame.j2`, as the system prompt, rendered by **`core/agents/prompt.py`** (`frame_for`); then the **history** with the person as the call's message history; and last the **user message**, the prompt for this email (a step: `core/agents/outreach.py`, `write_email`; a turn of any machine: `machines/handlers.py`, `ModelTurn.ask`).
 
 There is **no Voyager profile dict**: the browser/scraping channel was removed. Lead context comes from the licensed Lead Finder payload that was stored at discovery, not from a live fetch.
 
 ## What the frame receives
 
-- **Campaign context**: `product_docs`, `campaign_target` and `booking_link`, from the install's config (`OUTSEND_PRODUCT_DOCS`, `OUTSEND_CAMPAIGN_TARGET`, `OUTSEND_BOOKING_LINK`).
-- **Seller identity**: `self_name`, the operator's name (`core/operator.py:seller_full_name()`), used to keep the LLM from misattributing greetings in a reply.
-- **Lead facts**: `profile_summary`, the fact list extracted once from the lead's **stored `profile_text`** (headline, company description, title, seniority, industry, location), or that text itself if the extraction has not run.
-- **`today`**, the date the email is written.
+**From the library, for anybody it writes to**, read off the store by their address (`library_variables`):
 
-The frame carries one rule, the one every message shares: name one genuine thing from the past with this person (what they wrote or did, their product, their market), sourced from the lead facts or the history, or nothing at all. Every other rule comes with each prompt.
+- **Seller identity**: `self_name`, the operator's name (`core/operator.py:seller_full_name()`), used to keep the LLM from misattributing greetings in a reply.
+- **`conversation_facts`**: the fact sheet their own messages taught (`emails/facts.py`), brought up to date before the call.
+- **`today`**, the date the email is written.
+- **`days_since_our_last_email`** and **`unanswered_in_a_row`**: how long ago we last wrote, and how many of our emails in a row they have not answered. Left out for someone we never wrote to.
+
+**From the machine, for its entity** (`MailMachine(variables=)`, a function of the entity called at each render and never stored). A deal's are `core/agents/outreach.deal_variables`:
+
+- **Campaign context**: `product_docs`, `campaign_target` and `booking_link`, from the install's config (`OUTSEND_PRODUCT_DOCS`, `OUTSEND_CAMPAIGN_TARGET`, `OUTSEND_BOOKING_LINK`).
+- **Lead facts**: `profile_summary`, the fact list extracted once from the lead's **stored `profile_text`** (headline, company description, title, seniority, industry, location), or that text itself if the extraction has not run.
+
+A section whose variable is empty is left out, so a machine that declares none gets a frame without a product or a profile. A machine with a block of its own to add passes a template that extends the frame and fills `{% block machine %}`, which sits under the facts (`MailMachine(frame=)`):
+
+```jinja
+{% extends "frame.j2" %}
+{% block machine %}
+
+## Their Request
+They asked for {{ what_they_asked_for }}.
+{% endblock %}
+```
+
+The frame carries the rules every message shares: the Mom Test strategy (discovery by default, one question per message, never volunteer the product, never ask for a meeting, the booking link only when they ask), what the writer can do and must never claim, and how a message reads. The model is asked for a short message as it would write on LinkedIn, 1-3 sentences, which is sent as the email's body; asked for an email it writes a business letter. What one message is for comes with its own prompt.
 
 ## What a step file receives
 

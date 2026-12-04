@@ -59,6 +59,12 @@ class MailMachine(Machine):
     ``address`` gives an entity's email address and ``key`` its id (``entity.pk`` when
     left out). ``unsubscribe_url`` gives the opt-out link a resend box cannot send
     without. State is kept in this store, by the library's Django backend.
+
+    Whatever the model writes to an entity, it writes inside the frame
+    (``core/agents/prompt.py``). ``variables`` is what this machine adds to it: a
+    function of the entity that returns the names its template uses, called at each
+    render. ``frame`` is the source of a template that extends ``frame.j2`` with a
+    block of the machine's own; left out, the library's frame is rendered.
     """
 
     def __init__(
@@ -70,12 +76,16 @@ class MailMachine(Machine):
         address: Callable[[object], str],
         key: Callable[[object], object] = lambda entity: entity.pk,
         unsubscribe_url: Callable[[object], str] = lambda entity: "",
+        variables: Callable[[object], dict] = lambda entity: {},
+        frame: str | None = None,
         backend=DJANGO_BACKEND,
         name: str | None = None,
     ):
         self.address = address
         self.key = key
         self.unsubscribe_url = unsubscribe_url
+        self.variables = variables
+        self.frame_template = frame
         super().__init__(states, edges, load=load, backend=backend, name=name)
         _check_mail_handlers(states, self._targets)
 
@@ -142,6 +152,14 @@ class MailMachine(Machine):
         if self.suppressed(entity):
             return None
         return channel.incoming(self.name, self.key(entity))
+
+    def frame(self, entity) -> str:
+        """The system prompt a message to *entity* is written inside: the library's
+        variables for their address, then this machine's own for the entity."""
+        from openoutsend.core.agents.prompt import frame_for
+
+        return frame_for(self.address(entity), self.variables(entity),
+                         template=self.frame_template, now=now())
 
     def conversation(self, entity) -> list:
         """Every turn with *entity*'s address, in any machine, as the model's message history."""

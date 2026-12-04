@@ -74,6 +74,7 @@ def machine_for(sequence):
 
 @lru_cache(maxsize=64)
 def _machine(sequence, converses: bool):
+    from openoutsend.core.agents.outreach import deal_variables
     from openoutsend.machines import MailMachine
 
     states = _states(sequence, converses)
@@ -82,6 +83,7 @@ def _machine(sequence, converses: bool):
         load=load_deal,
         address=lambda deal: deal.lead.email,
         unsubscribe_url=_unsubscribe_url,
+        variables=deal_variables,
         name=machine_name(sequence.name),
     )
 

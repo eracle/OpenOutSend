@@ -281,12 +281,71 @@ def test_the_model_is_handed_the_thread_as_its_message_history_and_never_an_old_
     assert "price" not in repr(seen)
 
 
+def instructions_given_to_the_model(machine) -> str:
+    """The instructions the model is called with when *machine* takes entity 1's turn."""
+    from pydantic_ai.messages import ModelResponse, ToolCallPart
+    from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+    given = []
+
+    def model(messages, info: AgentInfo):
+        given.append(info.instructions)
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"to": "asked", "message": "Thanks."})])
+
+    with patch("openoutsend.core.llm.get_llm_model", return_value=FunctionModel(model)), \
+            patch("openoutsend.emails.facts.bring_up_to_date"):
+        machine.progress(1)
+    (instructions,) = given
+    return instructions
+
+
+def test_the_model_writes_inside_the_frame_then_reads_its_move(requests):
+    """Any machine's turn gets the library's frame, the facts about them in it, ahead of
+    what the turn may decide."""
+    from openoutsend.emails.models import Fact
+
+    thread = asked(requests)
+    told = they_wrote(thread)
+    Fact.objects.create(contact=told.contact, text="They sell in Italy.", learned_at=timezone.now())
+
+    instructions = instructions_given_to_the_model(requests)
+
+    assert instructions.startswith("You are ")
+    assert "- They sell in Italy." in instructions
+    assert "You follow the Mom Test method." in instructions
+    assert "You have sent 0 email(s) in a row without a reply." in instructions
+    assert instructions.index("## How to Write") < instructions.index("set `to` to `asked`")
+
+
+def test_a_machine_adds_its_own_variables_and_block_to_the_frame(table):
+    """Read from the entity at each render, never stored: they are not facts about the person."""
+    from openoutsend.emails.models import Fact
+
+    own = ('{% extends "frame.j2" %}\n'
+           "{% block machine %}\n"
+           "\n"
+           "## Their Request\n"
+           "They asked about {{ country }}.\n"
+           "{% endblock %}\n")
+    requests = mail_machine(Request, REQUEST_EDGES, table, name="request",
+                            variables=lambda request: {"country": request.country}, frame=own)
+    table["1"].country = "Italy"
+    they_wrote(asked(requests))
+
+    assert "## Their Request\nThey asked about Italy.\n\n## Where the Conversation Stands" in requests.brief(1).prompt
+    table["1"].country = "Spain"
+    assert "They asked about Spain." in instructions_given_to_the_model(requests)
+    assert not Fact.objects.exists()
+
+
 def test_the_model_reads_the_whole_thread_and_the_conversations_prompt(requests):
     thread = asked(requests)
     they_wrote(thread, body="Italy, mostly.")
 
     brief = requests.brief(1)
 
+    assert brief.prompt.startswith("You are ")
+    assert "## What They Have Told Us" in brief.prompt
     assert "Which country do you sell in?" in brief.prompt
     assert "THEY WROTE:\n[" in brief.prompt and "]\nItaly, mostly." in brief.prompt
     assert brief.prompt.endswith(HOW_TO_ANSWER)
