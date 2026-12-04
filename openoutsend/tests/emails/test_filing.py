@@ -16,7 +16,7 @@ from openoutsend.emails.models import Kind, Message, Thread
 from openoutsend.emails.sync import record
 from openoutsend.errors import OutsendError
 from openoutsend.leads.lifecycle import machine_of
-from openoutsend.leads.states import CONVERSING, awaiting, machine_name
+from openoutsend.leads.states import CLOSING, awaiting, machine_name
 from openoutsend.planner import conversations_waiting
 from openoutsend.tests.emails import maillog
 from openoutsend.tests.emails.fake_imap import auto_reply, message
@@ -32,7 +32,7 @@ def _box():
     return maillog.mailbox(SENDER)
 
 
-def _deal(box, *, lead=None, sequence="cold", created_at=None, state=CONVERSING):
+def _deal(box, *, lead=None, sequence="cold", created_at=None, state=CLOSING):
     """A deal we emailed before the customer's message arrived, its thread kept against it."""
     sent = maillog.outbound(box, to=CUSTOMER, subject="Hi",
                             sent_at=datetime(2026, 3, 1, tzinfo=UTC))
@@ -98,8 +98,8 @@ class TestFiling:
         assert machine_of(deal).incoming(deal) == filed
         assert conversations_waiting() == [deal]
 
-    def test_one_filed_before_the_conversation_waits_in_the_thread_for_it(self):
-        """Filing never moves the deal: its steps go on, and the message is there after them."""
+    def test_one_filed_during_the_steps_waits_for_its_answer_there(self):
+        """Filing never moves the deal: the message is answered in the state it rests in."""
         box = _box()
         deal = _deal(box, state=awaiting(0))
         _received(box, message(7, to=SENDER, sender=ELSEWHERE))
@@ -107,7 +107,7 @@ class TestFiling:
         filed = file_message("m7@corp.com", "sample-7")
 
         assert deal.state == awaiting(0)
-        assert conversations_waiting() == []
+        assert conversations_waiting() == [deal]
         assert machine_of(deal).incoming(deal) == filed
 
     def test_its_own_thread_moves_with_it(self):
@@ -152,10 +152,10 @@ class TestFiling:
         with patch("openoutsend.emails.sender.send_email") as send:
             move = machine_of(deal).fire(
                 deal.pk, entity=deal,
-                answer={"to": CONVERSING, "message": "Thanks — here is your order link."},
+                answer={"to": CLOSING, "message": "Thanks — here is your order link."},
             )
 
-        assert (move.from_state, move.to_state) == (CONVERSING, CONVERSING)
+        assert (move.from_state, move.to_state) == (CLOSING, CLOSING)
         assert send.call_args.args[1:] == (ELSEWHERE, "Re: Hi", "Thanks — here is your order link.")
         assert send.call_args.kwargs["in_reply_to"] == "<m7@corp.com>"
 

@@ -1,16 +1,17 @@
-"""The deal machine: a sequence folder, read as a machine of waits, sends and one conversation.
+"""The deal machine: a sequence folder, read as a machine of waits and sends.
 
     agfsm --machine openoutsend.leads.lifecycle:cold show
 
 Every folder becomes the same shape, built when it is asked for (`machine_for`), one
 machine per folder under the folder's name (`leads/states.machine_name`):
 
-    awaiting_E<k>   a wait: step k's gap, after the deal's `start_at` for the step it
-                    opens with, in business days after step k-1 went for the rest
+    awaiting_E<k>   a wait: step k's gap, after the deal's newest move (the send of
+                    step k-1, or an answer since), or after the deal's `start_at` for
+                    the step it opens with, in business days
     sending_E<k>    step k is due and waits for a box the send guards say is free
-    conversing      after the last step, when the install holds conversations
-                    (``OUTSEND_CONVERSATIONS``, `core/conf.py`): the model answers
-                    whoever wrote back, and silence closes the deal
+    closing         after the last step, when the install answers replies
+                    (``OUTSEND_CONVERSATIONS``, `core/conf.py`): a wait in which a
+                    reply is still answered, and silence ends the deal
     completed       over, with `Deal.outcome` saying why
 
 A deal's state is kept by `agentic_fsm` (its Django backend's two tables, in this
@@ -24,9 +25,21 @@ suppressed, or whose line was piped with `stop`. Then it does its own work.
 
 **Neither half of a step decides.** The wait runs out, the send sends: an email
 template as written, a prompt template through the model, and the deal moves on either
-way. A reply never stops or skips a step. A deal that wrote back is answered in
-`conversing`, where the model reads the whole thread; an install that holds no
-conversations ends the deal `sent` with its last step, and a reply is only stored.
+way.
+
+**A reply is answered in whatever state the deal is**, in an install that answers
+replies: the machine takes a reply turn ahead of every state's handler (`machines.Reply`,
+`leads/conversing.py`). The model answers and the deal stays where it is, ends it with
+an outcome, or stops. An answer is a move, so the step that follows falls due its days
+after the answer. An install that answers none ends the deal `sent` with its last step;
+a reply there is stored for a person, and holds the deal's steps until that person
+answers.
+
+**Nobody owed an answer is sent a step, and nobody who wrote gets the script as
+written.** A send says "not now" for a lead with a message of theirs unanswered, in any
+machine (`emails/contacts.owed_an_answer`). A step sent as written is skipped for a lead
+who has written in the deal's threads: the deal moves on with nothing sent. A step
+written from a prompt still goes, since the model reads everything that passed.
 
 **Which box sends is chosen before the send runs.** The send guards (warm capacity,
 pacing, the sending window) are the caller's: the send pass (`send_pass.py`) sets what
@@ -46,8 +59,8 @@ from functools import lru_cache
 from agentic_fsm import FinalState, InitialState, Handler, State, States
 
 from openoutsend.leads.states import (
+    CLOSING,
     COMPLETED,
-    CONVERSING,
     SENDING,
     WAITING,
     awaiting,
@@ -84,7 +97,23 @@ def _machine(sequence, converses: bool):
         address=lambda deal: deal.lead.email,
         unsubscribe_url=_unsubscribe_url,
         variables=deal_variables,
+        reply=_reply(sequence) if converses else None,
         name=machine_name(sequence.name),
+    )
+
+
+def _reply(sequence):
+    """How a folder's deals are answered: from its conversation prompt, in any state,
+    ending the deal with an outcome when the turn says so."""
+    from openoutsend.leads import conversing
+    from openoutsend.machines import Reply
+
+    return Reply(
+        prompt=lambda deal: conversing.prompt_for(deal, sequence),
+        ends=(COMPLETED,),
+        schema=conversing.DealTurn,
+        effect=conversing.record_turn,
+        when=conversing.takes_replies,
     )
 
 
@@ -165,7 +194,7 @@ def _step_due(sequence, step):
 
 
 def _quiet_until(sequence):
-    """When a conversation last heard from at *entered_at* closes for silence."""
+    """When a deal whose last move was at *entered_at* closes for silence."""
     from openoutsend.core.conf import CONVERSATION_CLOSES_AFTER_BUSINESS_DAYS
 
     own = sequence.conversation
@@ -250,6 +279,10 @@ class Sending(DealHandler):
         from openoutsend.emails.steps.send import send_step
         from openoutsend.planner import plan_for
 
+        if _owed_an_answer(deal):
+            return None
+        if self.file.is_email and _has_written(deal):
+            return _target(targets, self.after)
         plan = getattr(deal, "plan", None) or plan_for(deal)
         if plan is None or not send_step(deal, self.file, plan):
             return None
@@ -257,24 +290,31 @@ class Sending(DealHandler):
         return _target(targets, self.after)
 
 
-class Conversing(DealHandler):
-    """Every step has gone: the conversation over the deal's thread has it."""
+class Closing(DealHandler):
+    """Every step has gone: the deal waits its quiet days, then closes on silence.
+    Nobody owed an answer is closed, however long it takes to give it."""
 
     def __init__(self, sequence):
-        from openoutsend.leads import conversing
-        from openoutsend.machines import Recheck
+        from openoutsend.machines import Wait
 
-        self.conversation = Recheck(
-            prompt=lambda deal: conversing.prompt_for(deal, sequence),
-            rests=_quiet_until(sequence),
-            to=COMPLETED,
-            then=_close_unresponsive,
-            schema=conversing.DealTurn,
-            effect=conversing.record_turn,
-        )
+        self.wait = Wait(rests=_quiet_until(sequence), to=COMPLETED, then=_close_unresponsive)
 
     def proceed(self, deal, targets: tuple):
-        return self.conversation
+        return None if _owed_an_answer(deal) else self.wait
+
+
+def _owed_an_answer(deal) -> bool:
+    """Whether *deal*'s lead wrote something nothing of ours has answered, in any machine."""
+    from openoutsend.emails.contacts import owed_an_answer
+
+    return owed_an_answer(deal.lead.email) is not None
+
+
+def _has_written(deal) -> bool:
+    """Whether *deal*'s lead ever wrote in the deal's own threads."""
+    from openoutsend.machines import channel
+
+    return channel.has_written(machine_name(deal.sequence), deal.pk)
 
 
 def _must_stop(deal) -> bool:
@@ -300,7 +340,7 @@ def _stopped_as(deal) -> str:
 
 
 def _close_unresponsive(deal) -> None:
-    """Record that *deal*'s conversation closed on silence. The address is not suppressed:
+    """Record that *deal* closed on silence. The address is not suppressed:
     silence is not a request to stop, and a later approach might suit them."""
     from openoutsend.leads.models import Outcome
 
@@ -317,8 +357,8 @@ def _target(targets: tuple, name: str):
 
 
 def _states(sequence, converses: bool) -> type[States]:
-    """The folder's states: a wait and a send per step, the conversation, the end."""
-    last = CONVERSING if converses else COMPLETED
+    """The folder's states: a wait and a send per step, the closing wait, the end."""
+    last = CLOSING if converses else COMPLETED
 
     def declare(namespace):
         for step in sequence.steps:
@@ -336,10 +376,9 @@ def _states(sequence, converses: bool) -> type[States]:
                 tags={SENDING},
             )
         if converses:
-            namespace[CONVERSING] = State(
-                "Every step has gone. The model answers whoever wrote back, and reads the "
-                "whole thread to do it; silence closes the deal.",
-                handler=Conversing(sequence),
+            namespace[CLOSING] = State(
+                "Every step has gone. A reply is still answered; silence closes the deal.",
+                handler=Closing(sequence), tags={WAITING},
             )
         namespace[COMPLETED] = FinalState("Over, with the deal's outcome saying why.")
 
@@ -362,9 +401,7 @@ def _edges(sequence, states, converses: bool) -> list:
         if following:
             edges.append((due, states(awaiting(following.number))))
         elif converses:
-            edges.append((due, states(CONVERSING)))
+            edges.append((due, states(CLOSING)))
     edges += [(states(awaiting(0)), states(awaiting(step.number))) for step in steps[1:]]
-    if converses:
-        edges.append((states(CONVERSING), states(CONVERSING)))
     edges.append((still_open, completed))
     return edges

@@ -12,10 +12,11 @@ says which deals to fire, in an order where each feeds the next:
     read      IMAP → rows → kinds → events, suppression   (`emails/mail_pass.py`)
     measure   each box's warm capacity for today, once     (`emails/warmth.py`)
     end       deals stopped or suppressed since last pass  (no send)
-    wait      deals whose wait ran out become due; deals   (no send)
-              that arrived too late are closed
-    converse  answer every conversation with a message     (no cap, no spacing)
-              waiting; close the ones gone quiet
+    wait      deals whose wait ran out become due, or      (no send)
+              close on silence after their last step;
+              deals that arrived too late are closed
+    converse  answer every deal with a message waiting,    (no cap, no spacing)
+              in whatever state it rests
     send      the steps that are due — one queue,          (capped, spaced, in-window)
               longest due first
 
@@ -105,14 +106,19 @@ def run_send_pass(prompt_line_name: str | None = None, narrate: bool = True,
     """
     from openoutsend.emails.mail_pass import run_mail_pass
     from openoutsend.emails.warmth import measure_pool
+    from openoutsend.leads.conversing import replies_held
 
     result = PassResult()
     result.mirrored, result.classified, result.projected = run_mail_pass()
     measure_pool()
-    _end_stopped(result, sequence)
-    _run_out_waits(result, sequence)
+    # A reply is answered in `_converse` alone, by the model or a calling agent. The
+    # rest of the pass fires deals too, and takes no reply turn while it does.
+    with replies_held():
+        _end_stopped(result, sequence)
+        _run_out_waits(result, sequence)
     reached = _converse(result, agent_draft)
-    _send_due(result, sequence, reached, prompt_line_name, agent_draft)
+    with replies_held():
+        _send_due(result, sequence, reached, prompt_line_name, agent_draft)
     result.holding = _what_is_holding(sequence)
     if narrate:
         logger.info("%s", result.holding)
@@ -143,8 +149,9 @@ def _end_stopped(result: PassResult, sequence: str | None) -> None:
 
 
 def _run_out_waits(result: PassResult, sequence: str | None) -> None:
-    """Move every deal whose wait ran out to its send, and close the ones that arrived
-    with every step past its grace. Costs no send, so no box is asked."""
+    """Move every deal whose wait ran out: to its send, or, after the last step, to its
+    end on silence. Close the ones that arrived with every step past its grace. Costs no
+    send, so no box is asked."""
     from agentic_fsm import ProgressError
 
     from openoutsend.core.sequences import named
@@ -162,70 +169,48 @@ def _run_out_waits(result: PassResult, sequence: str | None) -> None:
             for entity, failure in error.failures.items():
                 logger.error("deal %s of %s could not be moved: %s", entity, name, failure)
             result.failed += len(error.failures)
-        closed = [move.entity for move in moves if move.to_state == COMPLETED]
-        result.missed += Deal.objects.filter(pk__in=closed, outcome=Outcome.MISSED).count()
+        closed = Deal.objects.filter(pk__in=[move.entity for move in moves if move.to_state == COMPLETED])
+        result.missed += closed.filter(outcome=Outcome.MISSED).count()
+        result.gave_up += closed.filter(outcome=Outcome.UNRESPONSIVE).count()
 
 
 # ── The conversations ─────────────────────────────────────────────
 
 
 def _converse(result: PassResult, agent_draft: AgentDraft) -> set:
-    """Take a turn in every conversation with a message waiting, then close the quiet
-    ones. Returns the lead ids whose message was taken up.
+    """Take a reply turn for every deal with a message waiting, in whatever state it
+    rests. Returns the lead ids whose message was taken up.
 
-    The waiting conversations are listed before the loop rather than re-queried: one
-    whose answer *fails* to send keeps its state, so asking again would hand back the
-    same deal forever. A failure costs that one conversation this pass, and the next
-    pass tries it again.
+    The waiting deals are listed before the loop rather than re-queried: one whose
+    answer *fails* to send keeps its state, so asking again would hand back the same
+    deal forever. A failure costs that one deal this pass, and the next pass tries it
+    again.
 
     The ids are every lead whose message was taken up, answered or not: whoever just
     wrote in is sent no step of another sequence in the same pass (``_send_due``).
 
     A calling agent takes the turn instead of `AI_MODEL` under ``--agent-draft``.
     """
-    from openoutsend.leads.states import CONVERSING
     from openoutsend.planner import conversations_waiting, machines
 
     if agent_draft.active:
-        reached = _answer_drafted_reply(result, agent_draft)
-    else:
-        machine_of = machines()
-        reached = set()
-        for deal in conversations_waiting():
-            reached.add(deal.lead_id)
-            move = _try(result, "answer", deal, machine_of(deal))
-            if move is not None:
-                _count_turn(result, move.to_state == CONVERSING)
-    _close_quiet(result)
+        return _answer_drafted_reply(result, agent_draft)
+    machine_of = machines()
+    reached = set()
+    for deal in conversations_waiting():
+        reached.add(deal.lead_id)
+        move = _try(result, "answer", deal, machine_of(deal))
+        if move is not None:
+            _count_turn(result, move)
     return reached
 
 
-def _count_turn(result: PassResult, stayed: bool) -> None:
-    if stayed:
+def _count_turn(result: PassResult, move) -> None:
+    """Count a reply turn: an answer, which stays and sends, or an end (a stop included)."""
+    if move.from_state == move.to_state and not (move.decision or {}).get("stop"):
         result.answered += 1
     else:
         result.ended += 1
-
-
-def _close_quiet(result: PassResult) -> None:
-    """Close each conversation whose closing gap of silence has run out.
-
-    A conversation with a message waiting is left alone: nobody owed an answer is
-    closed, and firing it here would take its turn, which is `_converse`'s to take or
-    to hand to a calling agent.
-    """
-    from openoutsend.leads.models import Deal
-    from openoutsend.leads.states import CONVERSING
-    from openoutsend.planner import machines
-
-    machine_of = machines()
-    for deal in Deal.objects.in_state(CONVERSING).select_related("lead", "mailbox", "thread"):
-        machine = machine_of(deal)
-        if machine.incoming(deal) is not None:
-            continue
-        if _try(result, "closing", deal, machine) is not None:
-            logger.info("%s went quiet — closing the conversation", deal.lead.public_id)
-            result.gave_up += 1
 
 
 def _answer_drafted_reply(result: PassResult, agent_draft: AgentDraft) -> set:
@@ -236,17 +221,21 @@ def _answer_drafted_reply(result: PassResult, agent_draft: AgentDraft) -> set:
     draft held for a step is left to that path, and the conversations wait behind it.
 
     The agent's answer is the turn: it is sent in the thread and logged as a move from
-    the conversation to itself, decided by `agent`. An answer is exempt from every send
+    the deal's state to itself, decided by `agent`. An answer is exempt from every send
     guard, so it goes the pass it arrives. Returns every lead owed an answer, as reached.
+
+    Which kind a held draft is, is read from the deal: one with a message waiting is a
+    reply's, one whose step is due is that step's (``_send_agent_draft``), and one that
+    is neither any more was a reply's, answered some other way.
     """
     from openoutsend.leads.models import PendingDraft
-    from openoutsend.leads.states import CONVERSING
+    from openoutsend.leads.states import is_sending
     from openoutsend.planner import conversations_waiting, machines
 
     owed = conversations_waiting()
     reached = {deal.lead_id for deal in owed}
     pending = PendingDraft.objects.select_related("deal__lead").first()
-    if pending is not None and pending.deal.state == CONVERSING \
+    if pending is not None and not is_sending(pending.deal.state) \
             and pending.deal_id not in {deal.pk for deal in owed}:
         # Answered some other way since it was handed over (from the mailbox, by hand):
         # nothing waits in that conversation, and the draft would sit before every other.
@@ -271,7 +260,7 @@ def _answer_drafted_reply(result: PassResult, agent_draft: AgentDraft) -> set:
         raise DraftPending(f"{deal.lead.public_id} is still waiting on a reply",
                            payload=_reply_payload(deal))
 
-    answer = {"to": CONVERSING, "message": pending.body}
+    answer = {"to": deal.state, "message": pending.body}
     if _try(result, "answer", deal, machines()(deal), answer=answer) is not None:
         result.answered += 1
         pending.delete()
@@ -390,8 +379,7 @@ def _send_agent_draft(result: PassResult, agent_draft: AgentDraft, sequence: str
     because nothing was free to send it through yet.
     """
     from openoutsend.leads.models import PendingDraft
-    from openoutsend.leads.states import CONVERSING
-    from openoutsend.planner import due_deals
+    from openoutsend.planner import conversations_waiting, due_deals
 
     pending = PendingDraft.objects.select_related("deal__lead")
     if sequence is not None:
@@ -400,7 +388,7 @@ def _send_agent_draft(result: PassResult, agent_draft: AgentDraft, sequence: str
     if pending is None:
         _hand_back_oldest_due(sequence)
         return
-    if pending.deal.state == CONVERSING:
+    if pending.deal_id in {deal.pk for deal in conversations_waiting()}:
         return  # a reply's draft: `_answer_drafted_reply` holds it
 
     deal = next((due for due in due_deals(pending.deal.sequence) if due.pk == pending.deal_id),

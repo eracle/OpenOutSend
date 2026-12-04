@@ -13,7 +13,7 @@ import pytest
 from openoutsend.emails.mail_pass import run_mail_pass
 from openoutsend.emails.models import Kind, Message, Thread
 from openoutsend.leads.lifecycle import machine_of
-from openoutsend.leads.states import CONVERSING, awaiting, machine_name
+from openoutsend.leads.states import CLOSING, awaiting, machine_name
 from openoutsend.planner import conversations_waiting
 from openoutsend.tests.emails import maillog
 from openoutsend.tests.emails.fake_imap import (
@@ -29,7 +29,7 @@ SENDER = "s@infra.com"
 ROOT = "root@infra.com"
 
 
-def _emailed(box, email="p@corp.com", root=ROOT, state=CONVERSING):
+def _emailed(box, email="p@corp.com", root=ROOT, state=CLOSING):
     """A deal whose every step has gone out — the state a reply is answered in.
 
     Sent the day before the fake inbox's mail, so "their newest is newer than
@@ -70,9 +70,9 @@ class TestAReplyReachesItsDeal:
         assert "happy to chat" in reply.body_text
         assert machine_of(deal).incoming(deal) == reply
 
-    def test_one_that_arrives_before_the_conversation_waits_in_the_thread(self):
-        """A reply never stops a step: it is a turn in the thread, answered once the
-        deal converses."""
+    def test_one_that_arrives_during_the_steps_waits_for_its_answer_there(self):
+        """Reading a reply never moves the deal: it is a turn in the thread, answered
+        in the state the deal rests in."""
         box = maillog.mailbox(SENDER)
         deal = _emailed(box, state=awaiting(0))
 
@@ -81,7 +81,7 @@ class TestAReplyReachesItsDeal:
         reply = Message.objects.get(direction="in")
         assert (reply.kind, reply.thread_id) == (Kind.HUMAN_REPLY, deal.thread_id)
         assert deal.state == awaiting(0)
-        assert list(conversations_waiting()) == []
+        assert list(conversations_waiting()) == [deal]
         assert machine_of(deal).incoming(deal) == reply
 
     def test_by_in_reply_to_alone(self):

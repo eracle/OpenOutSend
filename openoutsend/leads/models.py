@@ -256,10 +256,11 @@ class Deal(models.Model):
 class PendingDraft(models.Model):
     """The one deal handed to a calling agent for a reply or a step written from a prompt, if any.
 
-    Which of the two is not stored: it is the deal's state on resume. One in its
-    conversation is owed an answer (``send_pass._answer_drafted_reply``), one whose
+    Which of the two is not stored: it is read from the deal on resume. One with a
+    message waiting is owed an answer (``send_pass._answer_drafted_reply``), one whose
     step is due is owed that step (``send_pass._send_agent_draft``), and one stopped,
-    suppressed or closed meanwhile is dropped rather than written to.
+    suppressed, closed or answered some other way meanwhile is dropped rather than
+    written to.
 
     `send --agent-draft` stops the pass right before the call that would otherwise go
     to `AI_MODEL`, and the process exits — there is nobody left in memory to remember

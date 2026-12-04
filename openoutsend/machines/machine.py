@@ -1,10 +1,18 @@
 """`MailMachine`: an `agentic_fsm.Machine` whose entities have an address, so its handlers
-may wait and converse.
+may wait and follow up, and the machine may answer whoever writes.
 
 A `Wait` or a `Recheck` (`machines/handlers.py`) is given to a state as its handler, or
 handed over to by a state's function. Either way it runs with nothing but the entity,
 so it asks the machine that is running it (`running()`) for the rest: since when the
 entity has rested where it is, what is waiting in its threads, and the send.
+
+A machine given a `Reply` answers in every state: the handler it runs for a state
+(`handler_of`) is the reply turn when a message of the entity's waits, and the state's
+own otherwise.
+
+**No automated email goes to someone owed an answer** (`_sendable_address`): a message
+of theirs nothing of ours has answered, in any machine, one left for a person included.
+The answer to it is the one email that may go.
 
 `progress` stops after a move back to a state it already left, so it makes at most one
 turn or follow-up per call.
@@ -22,7 +30,7 @@ from django.utils import timezone
 
 from openoutsend.errors import OutsendError
 from openoutsend.machines import channel
-from openoutsend.machines.handlers import Recheck, Wait
+from openoutsend.machines.handlers import STOP_REASON, Recheck, Reply, Wait, left_for_a_person
 
 DJANGO_BACKEND = "agentic_fsm.backends.django"
 
@@ -65,6 +73,11 @@ class MailMachine(Machine):
     function of the entity that returns the names its template uses, called at each
     render. ``frame`` is the source of a template that extends ``frame.j2`` with a
     block of the machine's own; left out, the library's frame is rendered.
+
+    ``reply`` is how the machine answers whoever writes, in every state (``Reply``,
+    `machines/handlers.py`). Each state that takes a reply turn gets an edge to itself.
+    Left out, nobody is answered by the machine, and whoever wrote is owed an answer
+    until a person gives it.
     """
 
     def __init__(
@@ -78,6 +91,7 @@ class MailMachine(Machine):
         unsubscribe_url: Callable[[object], str] = lambda entity: "",
         variables: Callable[[object], dict] = lambda entity: {},
         frame: str | None = None,
+        reply: Reply | None = None,
         backend=DJANGO_BACKEND,
         name: str | None = None,
     ):
@@ -86,8 +100,19 @@ class MailMachine(Machine):
         self.unsubscribe_url = unsubscribe_url
         self.variables = variables
         self.frame_template = frame
+        self.reply = reply
+        edges = list(edges)
+        if reply is not None:
+            _check_reply(states, reply)
+            edges += _missing_self_edges(states, edges, reply)
         super().__init__(states, edges, load=load, backend=backend, name=name)
         _check_mail_handlers(states, self._targets)
+
+    def handler_of(self, state: States):
+        """The reply turn ahead of the state's own handler, where the machine answers."""
+        if self.reply is None or not self.reply.takes(state):
+            return state.handler
+        return self.reply.first(state)
 
     # ── Running ──
 
@@ -145,13 +170,40 @@ class MailMachine(Machine):
         return is_suppressed(self.address(entity))
 
     def incoming(self, entity):
-        """The message of *entity*'s waiting for an answer, or ``None``.
+        """The message of *entity*'s waiting for this machine's answer, or ``None``.
 
-        Nobody on the suppression list is owed one.
+        Nobody on the suppression list is owed one, and a message a turn left for a
+        person waits for that person.
         """
         if self.suppressed(entity):
             return None
-        return channel.incoming(self.name, self.key(entity))
+        message = channel.incoming(self.name, self.key(entity))
+        if message is None:
+            return None
+        left = self._left_for_a_person(entity)
+        return channel.incoming(self.name, self.key(entity), left=left) if left else message
+
+    def _left_for_a_person(self, entity) -> frozenset:
+        """The ids of the messages a turn of this machine left for a person, read from its log."""
+        return frozenset(
+            move.decision["answering"]
+            for move in self.history(self.key(entity))
+            if move.decision and left_for_a_person(move.decision) and move.decision.get("answering")
+        )
+
+    def owed_an_answer(self, entity) -> bool:
+        """Whether *entity*'s address is owed an answer: a message of theirs, in any
+        machine's thread, that nothing of ours has answered. Nobody suppressed is."""
+        from openoutsend.emails.contacts import owed_an_answer
+
+        return not self.suppressed(entity) and owed_an_answer(self.address(entity)) is not None
+
+    def stop(self, entity) -> None:
+        """Put *entity*'s address on the suppression list: they asked to be left alone.
+        Every machine reads the list before a send."""
+        from openoutsend.leads.suppression import suppress_email
+
+        suppress_email(self.address(entity), reason=STOP_REASON, leaving=entity)
 
     def frame(self, entity) -> str:
         """The system prompt a message to *entity* is written inside: the library's
@@ -189,8 +241,8 @@ class MailMachine(Machine):
 
     def answer(self, entity, body: str, *, prompt: str = ""):
         """Send *body* as the answer to *entity*'s incoming message, in its thread."""
-        self._sendable_address(entity)
-        message = channel.incoming(self.name, self.key(entity))
+        self._sendable_address(entity, answering=True)
+        message = self.incoming(entity)
         if message is None:
             raise OutsendError(f"{self.name}:{self.key(entity)} has no message waiting for an answer")
         return channel.answer(message, body, prompt=prompt, unsubscribe_url=self.unsubscribe_url(entity))
@@ -209,14 +261,37 @@ class MailMachine(Machine):
         return channel.follow_up(self.name, self.key(entity), to_address, body, prompt=prompt,
                                  unsubscribe_url=self.unsubscribe_url(entity), subject=subject or "")
 
-    def _sendable_address(self, entity) -> str:
+    def _sendable_address(self, entity, *, answering: bool = False) -> str:
+        """*entity*'s address, once the guard lets an email go to it: never to someone
+        suppressed, and only an answer to someone owed one."""
         to_address = self.address(entity)
         if self.suppressed(entity):
             raise OutsendError(f"{to_address} is on the suppression list")
+        if not answering and self.owed_an_answer(entity):
+            raise OutsendError(f"{to_address} is owed an answer: nothing else is sent to them until they have it")
         return to_address
 
 
 # ── Build-time checks ──
+
+
+def _check_reply(states: type[States], reply: Reply) -> None:
+    """Every state a reply names (``ends``, ``leaves``) is one of the machine's."""
+    for name in (*reply.ends, *reply.leaves):
+        if not any(name in (state, state.value, state.name) for state in states):
+            raise MachineError(f"reply= names {name!r}, which is not a state of {states.__name__}")
+
+
+def _missing_self_edges(states: type[States], edges: list, reply: Reply) -> list:
+    """An edge to itself for each state that takes a reply turn and has none: an
+    answer is a move from the state to itself."""
+    has_one = set()
+    for pair in edges:
+        if isinstance(pair, tuple) and len(pair) == 2:
+            sources, target = pair
+            if target in (sources if isinstance(sources, tuple) else (sources,)):
+                has_one.add(target)
+    return [(state, state) for state in states if reply.takes(state) and state not in has_one]
 
 
 def _check_mail_handlers(states: type[States], targets: dict) -> None:

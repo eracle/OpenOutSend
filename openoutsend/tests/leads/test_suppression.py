@@ -7,7 +7,7 @@ import pytest
 from openoutsend.core import sequences
 from openoutsend.leads.lifecycle import machine_of
 from openoutsend.leads.models import Lead, Outcome, Suppression
-from openoutsend.leads.states import COMPLETED, CONVERSING, awaiting, sending
+from openoutsend.leads.states import COMPLETED, CLOSING, awaiting, sending
 from openoutsend.leads.suppression import is_suppressed, suppress_email
 from openoutsend.tests.factories import DealFactory, put_in_state, sequence_folder
 
@@ -17,7 +17,7 @@ pytestmark = pytest.mark.django_db
 @pytest.fixture
 def deal():
     lead = Lead.objects.create(lead_id="7", email="anna@example.com")
-    return DealFactory(lead=lead, state=CONVERSING)
+    return DealFactory(lead=lead, state=CLOSING)
 
 
 @pytest.fixture
@@ -35,7 +35,7 @@ def test_suppressing_ends_the_open_deals(deal):
     assert is_suppressed("anna@example.com")
 
 
-@pytest.mark.parametrize("state", [awaiting(0), sending(0), CONVERSING])
+@pytest.mark.parametrize("state", [awaiting(0), sending(0), CLOSING])
 def test_a_deal_is_ended_from_wherever_it_is_in_its_sequence(deal, state):
     put_in_state(deal, state)
 
@@ -49,7 +49,7 @@ def test_each_deal_is_ended_by_its_own_logged_move(deal):
     suppress_email("anna@example.com", reason="asked to stop")
 
     move = machine_of(deal).history(deal.pk)[-1]
-    assert (move.decided_by, move.from_state, move.to_state) == ("code", "conversing", "completed")
+    assert (move.decided_by, move.from_state, move.to_state) == ("code", "closing", "completed")
 
 
 def test_it_reaches_every_lead_holding_the_address(deal):
@@ -143,7 +143,7 @@ def test_the_deal_that_is_leaving_is_not_ended_by_the_suppression(deal, relaunch
     deal.refresh_from_db()
     other.refresh_from_db()
     assert ended == 1
-    assert (deal.state, deal.outcome) == (CONVERSING, "")
+    assert (deal.state, deal.outcome) == (CLOSING, "")
     assert len(machine_of(deal).history(deal.pk)) == moves_before
     assert (other.state, other.outcome) == (COMPLETED, Outcome.UNSUBSCRIBED)
     assert is_suppressed("anna@example.com")

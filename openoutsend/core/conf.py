@@ -134,14 +134,16 @@ CONVERSATION_CLOSES_AFTER_BUSINESS_DAYS = 5
 # ----------------------------------------------------------------------
 # Conversations (``OUTSEND_CONVERSATIONS``) — whether a sequence ends in one.
 #
-# **Off unless turned on.** With it on, a deal rests in `conversing` after its last
-# step, where the model answers whoever wrote back (leads/lifecycle.py). With it off
+# **Off unless turned on.** With it on, the model answers a lead who writes back, in
+# whatever state their deal rests, and after its last step a deal waits in `closing`,
+# where a reply is still answered and silence ends it (leads/lifecycle.py). With it off
 # the sequence is a broadcast: the last step ends the deal `sent`, and a reply is
-# stored for a person to read. A model writing to people unattended is something an
-# install asks for, never something it gets by upgrading.
+# stored for a person, whose answer the deal's later steps wait for. A model writing to
+# people unattended is something an install asks for, never something it gets by
+# upgrading.
 #
 # **It shapes the machine**, so it is the install's and not a run's: a deal resting in
-# `conversing` has no state to be in once the flag is turned off, and is named by the
+# `closing` has no state to be in once the flag is turned off, and is named by the
 # next pass (`planner._state_of`) until it is moved by hand or the flag comes back.
 # ----------------------------------------------------------------------
 

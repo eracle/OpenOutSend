@@ -42,7 +42,7 @@ from openoutsend.emails.steps.send import Plan, send_step
 from openoutsend.errors import OutsendError
 from openoutsend.leads.lifecycle import machine_of
 from openoutsend.leads.models import Outcome, Suppression
-from openoutsend.leads.states import COMPLETED, CONVERSING, awaiting, machine_name, sending
+from openoutsend.leads.states import COMPLETED, CLOSING, awaiting, machine_name, sending
 from openoutsend.leads.suppression import suppress_email
 from openoutsend.tests.emails import maillog
 from openoutsend.tests.emails.fake_imap import RECEIVED_AT, FakeIMAP, message
@@ -124,7 +124,7 @@ class TestAliasOptOut:
 
     def test_an_alias_message_suppresses_its_sender(self):
         lead = LeadFactory(email="p@corp.com")
-        deal = DealFactory(lead=lead, state=CONVERSING)
+        deal = DealFactory(lead=lead, state=CLOSING)
 
         assert _read(_box(), FakeIMAP([message(7, to=ALIAS, sender="p@corp.com")])) == 1
 
@@ -156,7 +156,7 @@ class TestAliasOptOut:
     def test_rereading_the_same_message_changes_nothing(self):
         """Re-reading a box must be free — the log is keyed on the Message-ID."""
         lead = LeadFactory(email="p@corp.com")
-        deal = DealFactory(lead=lead, state=CONVERSING)
+        deal = DealFactory(lead=lead, state=CLOSING)
         box = _box()
         fake = FakeIMAP([message(7, to=ALIAS, sender="p@corp.com")])
 
@@ -184,7 +184,7 @@ class TestAliasOptOut:
 # ── Detection: the footer's word (the mail pass) ──────────────────
 
 
-def _written_to(box, *, state=CONVERSING, sequence="cold", email="p@corp.com"):
+def _written_to(box, *, state=CLOSING, sequence="cold", email="p@corp.com"):
     """A deal resting in *state* whose lead we wrote to, its thread kept against it.
 
     Sent the day before the fake inbox's mail, so a reply read from it is the thread's
@@ -242,7 +242,7 @@ class TestTheOptOutWordInAPass:
     nobody, is the projection's (``test_project.py``); this is the mail pass around it.
     """
 
-    @pytest.mark.parametrize("state", [awaiting(1), sending(1), awaiting(2), sending(2), CONVERSING])
+    @pytest.mark.parametrize("state", [awaiting(1), sending(1), awaiting(2), sending(2), CLOSING])
     def test_it_is_honoured_on_whichever_step_it_answers(self, three_steps, state):
         """A reply never stops a step, so this is the only thing that ends a deal mid-sequence."""
         box = _box()
@@ -307,15 +307,17 @@ def _take_turn(deal):
 
 @pytest.mark.django_db
 class TestWordedUnsubscribe:
-    """Any wording but the footer's own is read by the model, once the deal converses.
+    """Any wording but the footer's own is read by the model, in the turn that answers a reply.
 
     The turn's own move and the other outcomes are ``leads/test_conversing.py``'s."""
 
-    def test_a_turn_ending_unsubscribed_lists_the_address_and_closes_the_deal(self, site_config):
+    def test_a_turn_that_stops_lists_the_address_and_closes_the_deal(self, site_config):
+        from openoutsend.machines.handlers import STOP_REASON
+
         deal = _in_conversation()
         elsewhere = DealFactory(lead=LeadFactory(email="P@Corp.com"))   # same person, another deal
 
-        with model_saying(to=COMPLETED, outcome="unsubscribed"), \
+        with model_saying(to=COMPLETED, stop=True), \
              patch("openoutsend.emails.sender.send_email") as send:
             move = _take_turn(deal)
 
@@ -323,7 +325,7 @@ class TestWordedUnsubscribe:
         deal.refresh_from_db()
         assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNSUBSCRIBED)
         assert suppressed(deal.lead)
-        assert Suppression.objects.get().reason == "worded unsubscribe in a reply"
+        assert Suppression.objects.get().reason == STOP_REASON
         # The request is honoured silently, and in every deal that would have emailed them.
         send.assert_not_called()
         elsewhere.refresh_from_db()
@@ -337,7 +339,7 @@ class TestWordedUnsubscribe:
         deal.lead.email = ""
         deal.lead.save()
 
-        with model_saying(to=COMPLETED, outcome="unsubscribed"):
+        with model_saying(to=COMPLETED, stop=True):
             assert _take_turn(deal).to_state == COMPLETED
 
         deal.refresh_from_db()
@@ -382,7 +384,7 @@ class TestSendGuards:
 
         def _suppress_then_answer(entity, schema):
             suppress_email(entity.lead.email)
-            return schema(to=CONVERSING, message="Body")
+            return schema(to=CLOSING, message="Body")
 
         with model_saying(), _model_turn(_suppress_then_answer), \
              patch("openoutsend.emails.sender.send_email") as send, \

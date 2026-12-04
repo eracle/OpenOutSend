@@ -246,6 +246,13 @@ class Message(models.Model):
     def is_outbound(self) -> bool:
         return self.direction == Direction.OUTBOUND
 
+    @property
+    def never_left(self) -> bool:
+        """Whether this send was refused at the door and never accepted: the row is the
+        record of the attempt, and nobody received it, so it answers nothing."""
+        statuses = set(self.delivery_events.values_list("status", flat=True))
+        return bool(statuses & REFUSED_AT_SEND) and DeliveryEvent.Status.ACCEPTED not in statuses
+
 
 class DeliveryEvent(models.Model):
     """One thing the world said about one of our sends.
@@ -301,6 +308,12 @@ class DeliveryEvent(models.Model):
 
     def __str__(self):
         return f"{self.status} {self.smtp_code or ''} {self.enhanced_status}".strip()
+
+
+#: What a send that failed at the door records (``delivery_policy.record_failure``).
+REFUSED_AT_SEND = frozenset({
+    DeliveryEvent.Status.DEFERRED, DeliveryEvent.Status.REJECTED, DeliveryEvent.Status.ERROR,
+})
 
 
 class FolderCoverage(models.Model):

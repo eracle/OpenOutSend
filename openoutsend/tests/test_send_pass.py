@@ -19,7 +19,7 @@ from openoutsend.core.sequences import COLD
 from openoutsend.emails.models import DeliveryEvent, Direction, Mailbox, Message, Thread
 from openoutsend.emails.steps.send import send_step as really_send
 from openoutsend.leads.models import Deal, Outcome, Suppression
-from openoutsend.leads.states import COMPLETED, CONVERSING, awaiting, machine_name, sending
+from openoutsend.leads.states import COMPLETED, CLOSING, awaiting, machine_name, sending
 from openoutsend.send_pass import _what_is_holding, run_send_pass
 from openoutsend.tests.emails import maillog
 from openoutsend.tests.factories import DealFactory, LeadFactory, put_in_state
@@ -39,7 +39,7 @@ def steps(site_config):
 
     def answer(turn, prompt, entity, schema):
         order.append("answer")
-        return schema.model_validate({"to": CONVERSING, "message": "Tell me more."})
+        return schema.model_validate({"to": CLOSING, "message": "Tell me more."})
 
     def send(deal, step, plan):
         order.append("open" if deal.thread_id is None else "step")
@@ -87,7 +87,7 @@ def _in_thread(box, state, address="lead@acme.com", sequence=COLD, lead=None):
 
 def _replied(box, address="lead@acme.com", **kwargs):
     """A deal in its conversation whose newest turn is theirs — the turn's whole trigger."""
-    deal = _in_thread(box, CONVERSING, address, **kwargs)
+    deal = _in_thread(box, CLOSING, address, **kwargs)
     maillog.inbound(box, thread=deal.thread, sender=deal.lead.email)
     return deal
 
@@ -151,7 +151,7 @@ def test_a_deal_whose_wait_ran_out_is_made_due_and_sent_in_the_same_pass(steps):
         result = run_send_pass()
 
     assert result.opened == 1
-    assert deal.state == CONVERSING
+    assert deal.state == CLOSING
 
 
 def test_an_install_holding_no_conversations_ends_the_deal_with_its_last_send(steps, monkeypatch):
@@ -246,7 +246,7 @@ def test_every_thread_that_replied_is_answered(steps):
     assert steps.turn.call_count == 2
     answer = first.thread.messages.filter(direction=Direction.OUTBOUND).order_by("pk").last()
     assert answer.body_text == "Tell me more."
-    assert first.state == CONVERSING
+    assert first.state == CLOSING
 
 
 def test_a_turn_that_ends_the_conversation_is_saved_with_its_outcome(steps):
@@ -273,13 +273,13 @@ def test_a_failed_reply_costs_only_its_own_conversation(steps):
 
     assert (result.answered, result.failed) == (1, 1)
     assert result.ok is False
-    assert failing.state == CONVERSING
+    assert failing.state == CLOSING
 
 
 def test_a_conversation_gone_quiet_is_closed_and_counted(steps):
     box = maillog.mailbox()
-    deal = _in_thread(box, CONVERSING)
-    put_in_state(deal, CONVERSING, at=timezone.now() - timedelta(days=14))
+    deal = _in_thread(box, CLOSING)
+    put_in_state(deal, CLOSING, at=timezone.now() - timedelta(days=14))
 
     result = run_send_pass()
 
@@ -426,7 +426,7 @@ def test_an_undeliverable_address_does_not_stop_the_openers_behind_it(steps):
     assert (result.opened, result.undeliverable, result.failed) == (1, 1, 0)
     assert result.ok
     assert (dead.state, dead.outcome) == (COMPLETED, Outcome.UNDELIVERABLE)
-    assert alive.state == CONVERSING
+    assert alive.state == CLOSING
 
 
 # ── The line it prints ────────────────────────────────────────────
@@ -465,7 +465,7 @@ def test_the_counts_are_said_even_when_nothing_is_holding():
 def test_the_replies_owed_an_answer_are_counted_in_the_line():
     box = maillog.mailbox()
     _replied(box)
-    _in_thread(box, CONVERSING, "quiet@acme.com")
+    _in_thread(box, CLOSING, "quiet@acme.com")
 
     assert "0 waiting to be emailed · 1 reply(ies) to answer" in _what_is_holding(None)
 
@@ -500,7 +500,7 @@ def test_a_later_step_and_an_opener_compete_for_the_same_slot(steps, two_steps):
 
         assert steps.order == ["read", "measure", "step"]
         assert (result.stepped, result.opened) == (1, 0)
-        assert (stepping.state, opening.state) == (CONVERSING, sending(0))
+        assert (stepping.state, opening.state) == (CLOSING, sending(0))
 
         Mailbox.objects.update(next_send_at=None)
         result = run_send_pass()

@@ -10,7 +10,7 @@ from django.utils import timezone
 from openoutsend.core.sending_window import operator_timezone
 from openoutsend.emails.models import Kind, Thread
 from openoutsend.leads.models import Outcome
-from openoutsend.leads.states import COMPLETED, CONVERSING, awaiting, machine_name, sending
+from openoutsend.leads.states import COMPLETED, CLOSING, awaiting, machine_name, sending
 from openoutsend.planner import (
     conversations_waiting,
     due_deals,
@@ -80,7 +80,7 @@ def test_due_deals_skips_rows_with_no_address():
     assert due_deals() == []
 
 
-@pytest.mark.parametrize("state", [awaiting(0), CONVERSING, COMPLETED])
+@pytest.mark.parametrize("state", [awaiting(0), CLOSING, COMPLETED])
 def test_due_deals_skips_every_state_but_a_sending_one(state):
     """Suppression needs no filter of its own — an opt-out ends the deal instead."""
     DealFactory(lead=LeadFactory(email="lead@acme.com"), state=state)
@@ -109,7 +109,7 @@ def test_waiting_to_open_is_every_open_deal_not_yet_written_to(two_steps):
 # ── Waiting for an answer ─────────────────────────────────────────
 
 
-def _conversing(box, state=CONVERSING, **kwargs):
+def _conversing(box, state=CLOSING, **kwargs):
     """A deal past its last step, resting in its conversation, its opener sent two hours ago."""
     deal = DealFactory(lead=LeadFactory(email="lead@acme.com"), state=state, mailbox=box,
                        **kwargs)
@@ -161,17 +161,35 @@ def test_conversations_waiting_drops_a_finished_conversation():
     assert conversations_waiting() == []
 
 
-def test_a_reply_during_the_steps_waits_until_the_deal_is_conversing(two_steps):
-    """A reply never stops a step, and is answered only once the last one has gone."""
+def test_a_reply_during_the_steps_is_waiting_for_its_answer_at_once(two_steps):
+    """A reply is answered in whatever state the deal rests, not after its last step."""
     box = maillog.mailbox()
     deal = _in_thread(box, two_steps, awaiting(1))
     maillog.inbound(box, thread=deal.thread)
 
+    assert conversations_waiting() == [deal]
+
+
+def test_an_install_that_answers_no_replies_has_none_waiting(monkeypatch):
+    monkeypatch.setenv("OUTSEND_CONVERSATIONS", "off")
+    box = maillog.mailbox()
+    deal = _conversing(box, state=sending(0))
+    maillog.inbound(box, thread=deal.thread)
+
     assert conversations_waiting() == []
 
-    put_in_state(deal, CONVERSING)
 
-    assert conversations_waiting() == [deal]
+def test_a_step_is_not_due_to_someone_owed_an_answer(two_steps):
+    """Nothing else is sent to them until they have it, so the step waits behind the answer."""
+    box = maillog.mailbox()
+    deal = _in_thread(box, two_steps, sending(1))
+    theirs = maillog.inbound(box, thread=deal.thread)
+
+    assert due_deals() == []
+
+    maillog.outbound(box, thread=deal.thread, sent_at=theirs.sent_at + timedelta(minutes=5))
+
+    assert due_deals() == [deal]
 
 
 def test_nobody_suppressed_is_owed_an_answer():

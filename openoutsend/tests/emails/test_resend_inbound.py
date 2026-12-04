@@ -15,7 +15,7 @@ from openoutsend.emails.mail_pass import run_mail_pass
 from openoutsend.emails.models import FolderCoverage, Kind, Message, Thread, Transport
 from openoutsend.emails.sender import send_email
 from openoutsend.errors import OutsendError
-from openoutsend.leads.states import CONVERSING, machine_name
+from openoutsend.leads.states import CLOSING, machine_name
 from openoutsend.planner import conversations_waiting
 from openoutsend.tests.emails import maillog
 from openoutsend.tests.emails.fake_imap import RECEIVED_AT
@@ -161,7 +161,7 @@ def test_a_polled_reply_reaches_its_deal_and_is_owed_an_answer():
     box = _resend_box()
     sent = maillog.outbound(box, to="lead@corp.com", message_id=ROOT,
                             sent_at=RECEIVED_AT - timedelta(days=1))
-    deal = DealFactory(lead=LeadFactory(email="lead@corp.com"), state=CONVERSING,
+    deal = DealFactory(lead=LeadFactory(email="lead@corp.com"), state=CLOSING,
                        mailbox=box, email_subject="Ten leads", thread=sent.thread)
     Thread.objects.filter(pk=sent.thread_id).update(
         machine=machine_name(deal.sequence), entity=str(deal.pk))

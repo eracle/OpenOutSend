@@ -19,7 +19,7 @@ from openoutsend.emails.models import DeliveryEvent, Message, Thread, Transport
 from openoutsend.emails.sender import OPT_OUT_LINE, Refused, send_email
 from openoutsend.errors import OutsendError
 from openoutsend.leads.models import Outcome
-from openoutsend.leads.states import COMPLETED, CONVERSING, machine_name, sending
+from openoutsend.leads.states import COMPLETED, CLOSING, machine_name, sending
 from openoutsend.leads.suppression import is_suppressed
 from openoutsend.tests.emails import maillog
 from openoutsend.tests.factories import DealFactory, LeadFactory
@@ -220,7 +220,7 @@ def test_an_answer_in_the_conversation_sends_the_link_its_line_was_piped_with(op
     box = _resend_box()
     sent = maillog.outbound(box, to="lead@corp.com", subject="Ten leads",
                             sent_at=timezone.now() - timedelta(days=1))
-    deal = DealFactory(lead=LeadFactory(email="lead@corp.com"), state=CONVERSING,
+    deal = DealFactory(lead=LeadFactory(email="lead@corp.com"), state=CLOSING,
                        mailbox=box, email_subject="Ten leads", thread=sent.thread,
                        fields={"unsubscribe_url": UNSUBSCRIBE})
     Thread.objects.filter(pk=sent.thread_id).update(
@@ -228,7 +228,7 @@ def test_an_answer_in_the_conversation_sends_the_link_its_line_was_piped_with(op
     maillog.inbound(box, thread=sent.thread, sender="lead@corp.com")
     with patch.object(resend, "send", return_value="em_1") as post:
         machine_of(deal).fire(deal.pk, entity=deal,
-                              answer={"to": CONVERSING, "message": "Thanks, here's the link."})
+                              answer={"to": CLOSING, "message": "Thanks, here's the link."})
     payload = post.call_args.args[1]
     assert payload["headers"]["List-Unsubscribe"] == f"<{UNSUBSCRIBE}>"
     assert payload["subject"] == "Re: Ten leads"
@@ -254,7 +254,7 @@ class TestCapacity:
 
 def _first_contact(box, sequence):
     """One person first contacted today from *box*, in *sequence* — what the ledger counts."""
-    deal = DealFactory(sequence=sequence, state=CONVERSING, mailbox=box,
+    deal = DealFactory(sequence=sequence, state=CLOSING, mailbox=box,
                        thread=Thread.objects.create(mailbox=box))
     maillog.outbound(box, thread=deal.thread, to=deal.lead.email, sent_at=timezone.now())
 
@@ -343,7 +343,7 @@ def test_the_mail_pass_polls_a_resend_box_instead_of_reading_it():
 @pytest.mark.django_db
 class TestPoll:
     def _accepted(self, box, email_id="em_1", to="lead@corp.com"):
-        deal = DealFactory(lead=LeadFactory(email=to), state=CONVERSING)
+        deal = DealFactory(lead=LeadFactory(email=to), state=CLOSING)
         row = maillog.outbound(box, to=to)
         DeliveryEvent.objects.create(message=row, status=DeliveryEvent.Status.ACCEPTED,
                                      queue_id=email_id)

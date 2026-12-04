@@ -21,7 +21,7 @@ from openoutsend.emails.sender import (
     send_email,
 )
 from openoutsend.emails.steps.send import Plan, send_step, step_fields
-from openoutsend.leads.states import CONVERSING, sending
+from openoutsend.leads.states import CLOSING, sending
 from openoutsend.planner import free_for_first_email
 from openoutsend.tests.emails import maillog
 from openoutsend.tests.factories import DealFactory, LeadFactory, put_in_state
@@ -50,7 +50,7 @@ def _record_send(deal, box, when=None):
     maillog.outbound(box, thread=thread, to=deal.lead.email, sent_at=when)
     deal.mailbox = box
     deal.thread = thread
-    put_in_state(deal, CONVERSING)
+    put_in_state(deal, CLOSING)
     deal.email_sent_at = when
     deal.save()
     return deal

@@ -48,6 +48,43 @@ def timeline(address: str) -> list[Message]:
     )
 
 
+def owed_an_answer(address: str) -> Message | None:
+    """The message of theirs the person at *address* is still owed an answer to, if any:
+    their newest turn in the timeline with no answer of ours after it.
+
+    This is what the guard on every automated send reads, across machines: nobody owed
+    an answer gets a follow-up, a step or a one-off.
+    """
+    unanswered = None
+    for turn in timeline(address):
+        if not turn.is_outbound:
+            unanswered = turn
+        elif unanswered is not None and is_an_answer(turn):
+            unanswered = None
+    return unanswered
+
+
+def is_an_answer(ours: Message) -> bool:
+    """Whether a send of ours answers what they wrote before it.
+
+    A step of a sequence (a send that records its ``step``) does not: it was going on
+    its day whoever wrote. Neither does a send the receiver refused at the door, whose
+    row records an attempt nobody received.
+    """
+    return ours.step is None and not ours.never_left
+
+
+def owed_addresses() -> set[str]:
+    """The address of everyone owed an answer, for a caller with many to check."""
+    wrote = (
+        Contact.objects
+        .filter(messages__direction=Direction.INBOUND, messages__kind=Kind.HUMAN_REPLY)
+        .values_list("address", flat=True)
+        .distinct()
+    )
+    return {address for address in wrote if owed_an_answer(address) is not None}
+
+
 def attach(message: Message) -> Contact | None:
     """Tie *message* to the contact it concerns, once. Returns the contact, if it has one.
 

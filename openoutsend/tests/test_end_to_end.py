@@ -23,7 +23,7 @@ from openoutsend.emails.models import Direction, Mailbox, Message
 from openoutsend.leads.ingest import ingest
 from openoutsend.leads.lifecycle import opening_step
 from openoutsend.leads.models import Deal, Outcome
-from openoutsend.leads.states import COMPLETED, CONVERSING, awaiting
+from openoutsend.leads.states import COMPLETED, CLOSING, awaiting
 from openoutsend.send_pass import run_send_pass
 from openoutsend.tests.emails import maillog
 from openoutsend.tests.factories import let_days_pass, model_saying, sequence_folder
@@ -119,7 +119,7 @@ def test_a_silent_lead_gets_the_opener_and_is_closed_once_the_silence_has_run_ou
 
     deal = _deal()
     assert (result.opened, len(written)) == (1, 1)
-    assert (deal.sequence, deal.state, deal.outcome) == ("cold", CONVERSING, "")
+    assert (deal.sequence, deal.state, deal.outcome) == ("cold", CLOSING, "")
     assert _sent(deal) == ["Email 1."]
 
     let_days_pass(14)
@@ -139,7 +139,7 @@ def test_a_pass_on_the_same_day_sends_nothing_more(written):
 
     assert len(written) == 1
     assert (result.opened, result.stepped, result.answered, result.gave_up) == (0, 0, 0, 0)
-    assert _deal().state == CONVERSING
+    assert _deal().state == CLOSING
 
 
 def test_a_lead_who_replies_is_answered_by_the_models_turn(written):
@@ -147,12 +147,12 @@ def test_a_lead_who_replies_is_answered_by_the_models_turn(written):
     run_send_pass()
     reply = _they_wrote("We do this by hand today.")
 
-    with model_saying(to=CONVERSING, message="What does by hand look like?"):
+    with model_saying(to=CLOSING, message="What does by hand look like?"):
         result = run_send_pass()
 
     deal = _deal()
     assert (result.answered, result.ended, result.failed) == (1, 0, 0)
-    assert (deal.state, deal.outcome) == (CONVERSING, "")
+    assert (deal.state, deal.outcome) == (CLOSING, "")
     assert _sent(deal) == ["Email 1.", "What does by hand look like?"]
     answer = deal.thread.messages.order_by("pk").last()
     assert (answer.subject, answer.in_reply_to) == (f"Re: {SUBJECT}", reply.message_id)
@@ -164,7 +164,7 @@ def test_an_answered_lead_is_not_answered_twice_and_silence_then_closes_it(writt
     run_send_pass()
     _they_wrote("We do this by hand today.")
 
-    with model_saying(to=CONVERSING, message="What does by hand look like?"):
+    with model_saying(to=CLOSING, message="What does by hand look like?"):
         run_send_pass()
         result = run_send_pass()
         assert result.answered == 0
@@ -189,7 +189,7 @@ def test_a_lead_owed_an_answer_is_not_closed_for_silence(written):
         result = run_send_pass()
 
     assert (result.answered, result.gave_up, result.failed) == (0, 0, 1)
-    assert _deal().state == CONVERSING
+    assert _deal().state == CLOSING
 
 
 def test_the_model_ends_the_conversation_and_says_why(written):
@@ -228,7 +228,7 @@ def test_each_step_goes_on_its_day_in_one_thread_and_then_the_deal_converses(wri
 
     assert written == EVERY_STEP
     deal = _deal()
-    assert (deal.state, deal.outcome) == (CONVERSING, "")
+    assert (deal.state, deal.outcome) == (CLOSING, "")
     sends = deal.thread.messages.filter(direction=Direction.OUTBOUND).order_by("sent_at")
     assert list(sends.values_list("step", flat=True)) == [0, 1, 2]
     assert set(sends.values_list("subject", flat=True)) == {SUBJECT}
@@ -258,40 +258,35 @@ def test_a_step_does_not_go_before_its_days(written, sequence):
     assert _deal().state == awaiting(1)
 
 
-def test_a_lead_who_replied_gets_every_remaining_step_and_is_answered_in_the_conversation(
+def test_a_lead_who_replied_is_answered_where_the_deal_rests_and_still_gets_the_steps_the_model_writes(
         written, sequence):
-    """A reply never stops or skips a step. The steps go on their days exactly as they do
-    to a silent lead, and the reply is answered once the deal reaches `conversing`."""
+    """A reply is answered in the pass that reads it, in the state the deal is in. The
+    steps written from a prompt go on after it, their days counted from the answer."""
     _enrol(sequence)
     _two_weeks_pass()
     run_send_pass(sequence=sequence)
     _they_wrote("The third one was wrong.")
 
-    with model_saying(to=CONVERSING, message="Thanks. What was wrong with it?"):
-        result = run_send_pass(sequence=sequence)
-        assert (result.answered, result.stepped, len(written)) == (0, 0, 1)
-        assert _deal().state == awaiting(1)
-
-        for _ in range(2):
-            _two_weeks_pass()
-            result = run_send_pass(sequence=sequence)
-            assert (result.answered, result.stepped) == (0, 1)
-
-        deal = _deal()
-        assert written == EVERY_STEP
-        assert list(_steps_sent(deal).values_list("step", flat=True)) == [0, 1, 2]
-        assert set(_steps_sent(deal).values_list("subject", flat=True)) == {SUBJECT}
-        assert deal.state == CONVERSING
-
+    with model_saying(to=awaiting(1), message="Thanks. What was wrong with it?"):
         result = run_send_pass(sequence=sequence)
 
     deal = _deal()
-    assert (result.answered, result.failed) == (1, 0)
-    assert (deal.state, deal.outcome) == (CONVERSING, "")
+    assert (result.answered, result.stepped, result.failed, len(written)) == (1, 0, 0, 1)
+    assert (deal.state, deal.outcome) == (awaiting(1), "")
     answer = deal.thread.messages.filter(direction=Direction.OUTBOUND).order_by("pk").last()
     assert (answer.step, answer.body_text) == (None, "Thanks. What was wrong with it?")
     assert answer.subject == f"Re: {SUBJECT}"
-    assert len(written) == 3
+
+    for _ in range(2):
+        _two_weeks_pass()
+        result = run_send_pass(sequence=sequence)
+        assert (result.answered, result.stepped) == (0, 1)
+
+    deal = _deal()
+    assert written == EVERY_STEP
+    assert list(_steps_sent(deal).values_list("step", flat=True)) == [0, 1, 2]
+    assert set(_steps_sent(deal).values_list("subject", flat=True)) == {SUBJECT}
+    assert deal.state == CLOSING
 
 
 def test_a_piped_stop_ends_the_deal(written, sequence):
@@ -346,7 +341,7 @@ def test_a_lead_arriving_after_e0s_grace_opens_with_the_next_step_on_its_own_day
     deal = _deal()
     sent = deal.thread.messages.get(direction=Direction.OUTBOUND)
     assert (sent.step, sent.subject) == (1, SUBJECT)
-    assert deal.state == CONVERSING
+    assert deal.state == CLOSING
 
 
 # ── Several sequences in one install ──────────────────────────────
@@ -407,7 +402,7 @@ def test_the_example_sends_its_three_steps_from_the_piped_fields(site_config):
     assert "https://cal.example.com/sam" in prompts[2]
     sends = Message.objects.filter(direction=Direction.OUTBOUND, sequence=after_a_demo)
     assert list(sends.order_by("sent_at").values_list("step", flat=True)) == [0, 1, 2]
-    assert Deal.objects.get(sequence=after_a_demo).state == CONVERSING
+    assert Deal.objects.get(sequence=after_a_demo).state == CLOSING
 
 
 # ── Email steps: sent as written ──────────────────────────────────
@@ -438,7 +433,7 @@ def test_email_steps_go_as_written_with_no_model_call(written, emails):
     assert sends[0].body_text == "Hi,\n\nTen free, payroll audits."
     assert sends[1].body_text == "Hi again,\n\nHere is one for payroll audits."
     assert set(sends.values_list("prompt", flat=True)) == {""}
-    assert _deal().state == CONVERSING
+    assert _deal().state == CLOSING
 
 
 def test_an_agent_drafting_pass_sends_email_steps_instead_of_handing_them_back(written,

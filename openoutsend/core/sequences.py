@@ -18,16 +18,16 @@ everything the engine reads::
   ``Subject: …`` line and a blank line; one sent in the thread has none, because it goes
   under the opener's subject.
 
-**A folder may also say how its conversation is held**, in one more file::
+**A folder may also say how its replies are answered**, in one more file::
 
     conversation[-<days>d].prompt.j2
 
-In an install that holds conversations (``conf.conversations``), a deal rests in its
-conversation after the last step (``leads/lifecycle.py``), where the model answers
-whoever wrote back. This file is the prompt it answers from, rendered
-with the same fields as a step, and ``<days>d`` is how many business days of silence
-close the conversation. A folder without the file gets the built-in prompt, which says
-when a conversation ends (``leads/conversing.py``), and the built-in gap
+In an install that answers replies (``conf.conversations``), the model answers whoever
+writes back, in whatever state their deal rests (``leads/lifecycle.py``). This file is
+the prompt it answers from, rendered with the same fields as a step, and ``<days>d``
+is how many business days of silence close the deal after its last step. A folder
+without the file gets the built-in prompt, which says when a deal ends
+(``leads/conversing.py``), and the built-in gap
 (``conf.CONVERSATION_CLOSES_AFTER_BUSINESS_DAYS``), which is also the gap of a file
 that names none.
 

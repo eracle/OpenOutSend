@@ -51,15 +51,16 @@ def send_step(deal, step, plan: Plan) -> bool:
 
     The deal's first send opens its thread from ``plan.box``; every later one goes in
     that thread, from the thread's own box, under the subject it opened with. False,
-    with nothing sent, when the lead was suppressed while the email was being written:
-    an unsubscribe can land in the seconds an LLM call takes, and this is the last gate
-    before the message goes.
+    with nothing sent, when the lead was suppressed, or wrote, while the email was being
+    written: an unsubscribe or a reply can land in the seconds an LLM call takes, and
+    this is the last gate before the message goes.
 
     ``plan.prompt_line`` is the move a prompt step makes (``core/prompt_lines.py``),
     drawn by the pass so two sends in one pass can be told apart. A step whose prompt
     does not name ``{{ prompt_line }}`` drops it, so the log never credits a move the
     model was not shown.
     """
+    from openoutsend.emails.contacts import owed_an_answer
     from openoutsend.emails.sender import suppressed
 
     opens = deal.thread_id is None
@@ -73,6 +74,9 @@ def send_step(deal, step, plan: Plan) -> bool:
     subject, message, prompt = _written(deal, step, plan, prompt_line, opens)
     if suppressed(deal.lead):
         logger.warning("%s was suppressed mid-run — not sending", deal.lead.public_id)
+        return False
+    if owed_an_answer(deal.lead.email) is not None:
+        logger.warning("%s wrote mid-run and is owed an answer — not sending", deal.lead.public_id)
         return False
     if opens:
         _open_thread(deal, plan.box, subject, message, prompt_line, prompt, step)

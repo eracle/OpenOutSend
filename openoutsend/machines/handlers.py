@@ -1,26 +1,33 @@
-"""The handlers: `Wait`, which rests, `Recheck`, which follows up and answers over an
-email thread, with what a turn and a follow-up log, and `Hold`, which keeps the entity
-for a person."""
+"""The handlers: `Wait`, which rests, `Recheck`, which follows up while they are quiet,
+and `Reply`, the turn a machine takes ahead of every state when they write, with what a
+turn and a follow-up log."""
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 
-from agentic_fsm import Decide, Decision, States, Handler
+from agentic_fsm import Decide, Decision, Handler, States
 from pydantic import Field, create_model, model_validator
+from pydantic.json_schema import SkipJsonSchema
 from pydantic_ai import Agent
 
 from openoutsend.errors import OutsendError
 
 # What a turn is asked for, after the frame every message is written inside
 # (`core/agents/prompt.py`), which the machine renders for the entity at each call.
-TURN_INSTRUCTIONS = """\
+REPLY_INSTRUCTIONS = """\
 ## Your move
 
-Read the messages so far, then the instructions that come last, and decide the next move.
+They wrote, and their newest message has no answer yet. Read the messages so far, then the instructions that come last, and decide the next move.
 
-- To answer and keep the conversation open, set `to` to `{state}` and write `message`: a short message as described under How to Write, with no subject line and no signature.
-- To end the conversation, set `to` to one of the other states. Nothing is sent then."""
+- To answer, set `to` to `{state}` and write `message`: a short message as described under How to Write, with no subject line and no signature. They stay where they are.
+- When they ask to be left alone, or answer with an insult, set `stop` to true and write no message. Nothing is sent, and nothing is ever sent to them again."""
+
+FOR_A_PERSON_INSTRUCTIONS = """
+- To leave their message for a person to answer, set `for_a_person` to true, keep `to` at `{state}` and write no message. Nothing is sent to them until that person has answered."""
+
+ENDING_INSTRUCTIONS = """
+- To end it, set `to` to one of the other states. Nothing is sent then."""
 
 FOLLOW_UP_INSTRUCTIONS = """\
 ## Your move
@@ -29,27 +36,45 @@ Nothing has arrived since the last message. Read the messages so far, then the i
 
 Set `to` to `{state}` and write `message`: a short message as described under How to Write, with no subject line and no signature."""
 
+STOP_REASON = "asked to stop, or answered with an insult, in a reply"
+
 
 class Turn(Decision):
-    """One turn of a conversation: stay with a message, or leave.
+    """One turn taken when they write: answer and stay, stop, or leave.
 
-    A conversation whose turn carries more (why it ended) declares a subclass with the
-    fields it adds (``Recheck(schema=)``); the whole turn is logged with its move.
+    A machine whose turn carries more (why it ended) declares a subclass with the
+    fields it adds (``Reply(schema=)``); the whole turn is logged with its move.
     """
 
     to: States
     message: str | None = Field(
         default=None,
         description=(
-            "The message to send, when `to` keeps the conversation open: 1-3 sentences, as you "
-            "would write it on LinkedIn to someone you are getting to know. It is sent as the "
-            "email's body. Leave empty when the conversation ends."
+            "The message to send, when you answer: 1-3 sentences, as you would write it on "
+            "LinkedIn to someone you are getting to know. It is sent as the email's body. "
+            "Leave empty when nothing is sent."
         ),
     )
+    stop: bool = Field(
+        default=False,
+        description=(
+            "True when they ask to be left alone, or answer with an insult. Nothing is sent, "
+            "and their address is never written to again."
+        ),
+    )
+    answering: SkipJsonSchema[int | None] = None
+    """The stored id of the message of theirs the turn is about, set by the machine."""
+
+
+class Written(Decision):
+    """What the model returns for a follow-up: its text."""
+
+    to: States
+    message: str
 
 
 class FollowUpTurn(Decision):
-    """A follow-up a conversation sent while nothing happened: its text and which one it was.
+    """A follow-up sent while nothing happened: its text and which one it was.
 
     Logged with its move from the state to itself, which is how the next one is counted.
     """
@@ -60,12 +85,12 @@ class FollowUpTurn(Decision):
 
 
 class FollowUp:
-    """One follow-up of a conversation: how long after the last move, and what it says.
+    """One follow-up: how long after the last move, and what it says.
 
     ``after`` is a ``timedelta``, or a function of the entity and the time of its last
     move that returns when the follow-up is due. ``text`` is the email as written, or a
     function of the entity that returns it; left out, the model writes it from the
-    conversation's prompt and the thread.
+    recheck's prompt and everything that passed.
     """
 
     def __init__(self, after, text: str | Callable[[object], str] | None = None):
@@ -84,8 +109,9 @@ class Wait(Handler):
 
     ``rests`` is how long: a ``timedelta``, or a function of the entity and the moment
     it entered that returns when the wait runs out (business days, a date the entity
-    carries). The moment it entered is the time of the move that brought it here, read
-    from the machine's log; nothing is stored on the entity.
+    carries). The moment it entered is the time of the entity's newest move, read from
+    the machine's log; nothing is stored on the entity. An answer to a reply is a move,
+    so the wait counts again from it.
 
     ``to`` is the state the entity goes to then, as its stored value or the state
     itself. It may be left out when the state has one edge to another state.
@@ -123,7 +149,7 @@ class Wait(Handler):
         """Where the entity goes from *state* when the time runs out."""
         if self.to is not None:
             for target in targets:
-                if self.to in (target, target.value, target.name):
+                if _names(self.to, target):
                     return target
             raise OutsendError(f"{state.value} has no edge to {self.to!r}, where its wait runs out")
         others = [target for target in targets if target is not state]
@@ -134,14 +160,14 @@ class Wait(Handler):
 
 
 class Recheck(Wait):
-    """A handler that comes back to the entity by email: it follows up while they are
-    quiet, and answers when they write.
+    """A handler that comes back to the entity by email while they are quiet, then lets
+    them go on silence. For a state that asks the person for something.
 
     In this order, each time it runs:
 
-    1. A message is waiting: the model answers and the entity stays (a move from the
-       state to itself, its message sent), or the model moves it to another of the
-       state's targets (nothing is sent).
+    1. They are owed an answer (a message of theirs nothing of ours has answered, in
+       any machine, one left for a person included): "not now". Nobody owed an answer
+       is followed up, and nobody is let go for a silence that is ours.
     2. A follow-up is due: it is sent in the entity's newest thread and logged as a
        move from the state to itself. Each of ``follow_ups`` is a ``FollowUp``, or its
        ``after`` alone for one the model writes. Which is next is counted from the log,
@@ -150,11 +176,11 @@ class Recheck(Wait):
     3. Every follow-up is sent and ``rests`` has run out since the last move: the
        entity leaves to ``to``, and ``then`` runs.
 
-    ``prompt`` says how to answer and how to write a follow-up: text, or a function of
-    the entity that returns it. ``schema`` is the turn's own ``Turn`` subclass, for a
-    conversation whose turn says more than where it goes. ``effect`` is a function of
-    the entity and the turn or follow-up, run after its message is sent and before its
-    move is written.
+    It answers nobody: a reply is the machine's to answer, ahead of every state
+    (``MailMachine(reply=)``).
+
+    ``prompt`` says how to write a follow-up left to the model: text, or a function of
+    the entity that returns it. It is needed only when one is.
 
     ``subject`` and ``mailbox`` let the first follow-up open the thread, for an entity
     nobody has written to through this store yet: the subject it opens under (text, or
@@ -163,12 +189,11 @@ class Recheck(Wait):
 
     The state it is given to needs an edge to itself. A function may hand over to one
     (``return nudging``) after checking its facts; the function is then marked
-    ``@check``, so a session can take the turn (``brief``, ``fire(answer=)``).
+    ``@check``, so a session can write the follow-up (``brief``, ``fire(answer=)``).
     """
 
-    def __init__(self, *, prompt: str | Callable[[object], str], rests, to=None, then=None,
-                 follow_ups: Iterable = (), schema: type[Turn] = Turn,
-                 effect: Callable[[object, Decision], None] | None = None,
+    def __init__(self, *, rests, to=None, then=None, follow_ups: Iterable = (),
+                 prompt: str | Callable[[object], str] | None = None,
                  subject: str | Callable[[object], str] | None = None,
                  mailbox: Callable[[object], object] | None = None):
         super().__init__(rests=rests, to=to, then=then)
@@ -180,36 +205,34 @@ class Recheck(Wait):
             raise TypeError(f"mailbox= must be a function of the entity, got {mailbox!r}")
         self.subject = subject
         self.mailbox = mailbox
-        if not callable(prompt) and not (isinstance(prompt, str) and prompt.strip()):
-            raise TypeError(f"prompt= must be text or a function of the entity, got {prompt!r}")
-        if not (isinstance(schema, type) and issubclass(schema, Turn)):
-            raise TypeError(f"schema= must be a subclass of Turn, got {schema!r}")
-        if effect is not None and not callable(effect):
-            raise TypeError(f"effect= must be a function of the entity and the turn, got {effect!r}")
-        self.prompt = prompt
         self.follow_ups = tuple(item if isinstance(item, FollowUp) else FollowUp(item) for item in follow_ups)
-        self.schema = schema
-        self.on_turn = effect
-        self._turns: dict = {}
+        if prompt is not None:
+            _check_prompt(prompt)
+        elif any(follow_up.text is None for follow_up in self.follow_ups):
+            raise TypeError("prompt= is needed: a follow-up with no text is written by the model from it")
+        self.prompt = prompt
+        self._writers: dict = {}
 
     def prompt_for(self, entity) -> str:
-        """How to answer *entity*'s thread."""
+        """How to write a follow-up to *entity*; empty when every one is sent as written."""
+        if self.prompt is None:
+            return ""
         return self.prompt(entity) if callable(self.prompt) else self.prompt
 
     def run(self, entity, targets: tuple):
         from openoutsend.machines.machine import now, running
 
         machine = running()
+        if machine.owed_an_answer(entity):
+            return None
         rest = machine.rest_of(entity)
-        if machine.incoming(entity) is not None:
-            return self._turn(rest.state, None)
         sent = rest.follow_ups_sent
         if sent < len(self.follow_ups) and not machine.suppressed(entity):
             follow_up = self.follow_ups[sent]
             if now() < _due(follow_up.after, entity, rest.since):
                 return None
             if follow_up.text is None:
-                return self._turn(rest.state, sent + 1)
+                return self._writer(rest.state, sent + 1)
             return FollowUpTurn(to=rest.state, message=follow_up.text_for(entity), follow_up=sent + 1)
         if now() < _due(self.rests, entity, rest.since):
             return None
@@ -219,48 +242,36 @@ class Recheck(Wait):
         """What goes with a result this handler returned itself: a written follow-up is
         sent, a wait that ran out runs ``then``."""
         if isinstance(result, FollowUpTurn):
-            self._sent(entity, result, result.to)
+            self._send(entity, result)
         elif self.then is not None:
             self.then(entity)
 
     # ── The model's part ──
 
-    def _turn(self, state, follow_up: int | None) -> Decide:
-        """The `Decide` that answers in *state*, or writes its follow-up number *follow_up*."""
-        if (state, follow_up) not in self._turns:
-            asks = (FOLLOW_UP_INSTRUCTIONS if follow_up else TURN_INSTRUCTIONS).format(state=state.value)
-            agent = Agent(
-                None,
-                output_type=_staying_needs_a_message(state, Turn if follow_up else self.schema),
-                instructions=asks,
-                defer_model_check=True,
+    def _writer(self, state, follow_up: int) -> ModelTurn:
+        """The `Decide` that writes follow-up number *follow_up* in *state*."""
+        if (state, follow_up) not in self._writers:
+            asks = FOLLOW_UP_INSTRUCTIONS.format(state=state.value)
+            self._writers[state, follow_up] = ModelTurn(
+                asks=asks,
+                offers=lambda targets: (state,),
+                logs=lambda written: FollowUpTurn(to=written.to, message=written.message, follow_up=follow_up),
+                prompt=lambda entity: self._model_prompt(entity, follow_up),
+                agent=Agent(None, output_type=Written, instructions=asks, defer_model_check=True),
+                effect=self._send,
             )
-            self._turns[state, follow_up] = ModelTurn(
-                state, follow_up, asks=asks, prompt=lambda entity: self._model_prompt(entity, follow_up),
-                agent=agent, effect=lambda entity, decision: self._sent(entity, decision, state),
-            )
-        return self._turns[state, follow_up]
+        return self._writers[state, follow_up]
 
-    def _model_prompt(self, entity, follow_up: int | None) -> str:
-        """What the model is asked now, after the thread it is handed as its message history."""
-        asked = self.prompt_for(entity)
-        if follow_up:
-            asked += (f"\n\nNothing has arrived since the last message above. "
-                      f"Write follow-up {follow_up} of {len(self.follow_ups)}.")
-        return f"## Decide now\n\n{asked}"
+    def _model_prompt(self, entity, follow_up: int) -> str:
+        """What the model is asked now, after everything that passed as its message history."""
+        return (f"## Decide now\n\n{self.prompt_for(entity)}\n\n"
+                f"Nothing has arrived since the last message above. "
+                f"Write follow-up {follow_up} of {len(self.follow_ups)}.")
 
-    def _sent(self, entity, decision, state) -> None:
-        """Send what *decision* wrote in *state*, then run the conversation's own effect."""
+    def _send(self, entity, follow_up: FollowUpTurn) -> None:
         from openoutsend.machines.machine import running
 
-        machine = running()
-        prompt = self.prompt_for(entity)
-        if isinstance(decision, FollowUpTurn):
-            machine.follow_up(entity, decision.message, prompt=prompt, **self._opening(entity))
-        elif decision.to == state:
-            machine.answer(entity, decision.message, prompt=prompt)
-        if self.on_turn is not None:
-            self.on_turn(entity, decision)
+        running().follow_up(entity, follow_up.message, prompt=self.prompt_for(entity), **self._opening(entity))
 
     def _opening(self, entity) -> dict:
         """What a follow-up opens a thread with, for an entity that has none."""
@@ -270,16 +281,161 @@ class Recheck(Wait):
         return {"subject": subject, "mailbox": self.mailbox(entity)}
 
 
-class ModelTurn(Decide):
-    """A conversation's `Decide`, asked of this install's own model (`core/llm.py`),
-    chosen when it runs. One that writes a follow-up is offered only its own state."""
+class Reply:
+    """How a machine answers whoever writes, in every state (``MailMachine(reply=)``).
 
-    def __init__(self, state, follow_up: int | None, *, asks: str, **options):
-        super().__init__(**options)
+    When a message of an entity's waits for an answer, the model takes one turn ahead
+    of the state's own handler:
+
+    * it answers, and the entity stays where it is (a move from the state to itself,
+      its message sent);
+    * it says ``stop``, when they ask to be left alone or answer with an insult:
+      nothing is sent and their address goes on the suppression list, which every
+      machine reads before a send;
+    * it leaves the message for a person (``for_a_person=True`` allows it): nothing is
+      sent, the entity stays, and no automated email goes to them until a person has
+      answered. The move names the message, so the model is not asked about it again;
+    * it moves the entity to one of ``ends``, with nothing sent.
+
+    ``prompt`` says how to answer: text, or a function of the entity that returns it.
+    ``ends`` are the states a turn may end in, each offered only from a state that has
+    an edge to it. ``leaves`` are the states that take no reply turn (one whose own
+    handler reads the reply, one nobody was written to from yet). Both name states by
+    their stored value, or are the states themselves.
+
+    ``schema`` is the turn's own ``Turn`` subclass, for one that says more than where
+    it goes. ``effect`` is a function of the entity and the turn, run after its message
+    is sent and before its move is written. ``when`` is a function of the entity that
+    says whether a turn may be taken now; when it says no, the state's own handler runs
+    as if nobody had written.
+
+    The machine gives every state that takes a turn an edge to itself.
+    """
+
+    def __init__(self, *, prompt: str | Callable[[object], str], ends: Iterable = (),
+                 leaves: Iterable = (), schema: type[Turn] = Turn,
+                 effect: Callable[[object, Turn], None] | None = None,
+                 for_a_person: bool = False,
+                 when: Callable[[object], bool] | None = None):
+        _check_prompt(prompt)
+        if not (isinstance(schema, type) and issubclass(schema, Turn)):
+            raise TypeError(f"schema= must be a subclass of Turn, got {schema!r}")
+        for name, function in (("effect", effect), ("when", when)):
+            if function is not None and not callable(function):
+                raise TypeError(f"{name}= must be a function, got {function!r}")
+        self.prompt = prompt
+        self.ends = tuple(ends)
+        self.leaves = tuple(leaves)
+        self.schema = schema
+        self.effect = effect
+        self.for_a_person = for_a_person
+        self.when = when
+        self._first: dict = {}
+        self._turns: dict = {}
+
+    def prompt_for(self, entity) -> str:
+        """How to answer *entity*."""
+        return self.prompt(entity) if callable(self.prompt) else self.prompt
+
+    def takes(self, state) -> bool:
+        """Whether an entity in *state* is answered by a turn."""
+        return not state.is_final and not any(_names(left, state) for left in self.leaves)
+
+    def first(self, state) -> ReplyFirst:
+        """*state*'s handler with the reply turn ahead of it."""
+        if state not in self._first:
+            self._first[state] = ReplyFirst(self, state)
+        return self._first[state]
+
+    def offered(self, state, targets: tuple) -> tuple:
+        """What a turn in *state* may choose: the state itself, and each end it has an edge to."""
+        ends = tuple(target for target in targets
+                     if target is not state and any(_names(end, target) for end in self.ends))
+        return (state, *ends)
+
+    def turn(self, state, targets: tuple) -> ModelTurn:
+        """The `Decide` that takes the turn in *state*."""
+        if state not in self._turns:
+            asks = self._asks(state, targets)
+            self._turns[state] = ModelTurn(
+                asks=asks,
+                offers=lambda targets: self.offered(state, targets),
+                prompt=lambda entity: f"## Decide now\n\n{self.prompt_for(entity)}",
+                agent=Agent(None, output_type=_turn_schema(state, self.schema, self.for_a_person),
+                            instructions=asks, defer_model_check=True),
+                effect=lambda entity, turn: self._taken(entity, turn, state),
+            )
+        return self._turns[state]
+
+    def _asks(self, state, targets: tuple) -> str:
+        asks = REPLY_INSTRUCTIONS
+        if self.for_a_person:
+            asks += FOR_A_PERSON_INSTRUCTIONS
+        if len(self.offered(state, targets)) > 1:
+            asks += ENDING_INSTRUCTIONS
+        return asks.format(state=state.value)
+
+    def _taken(self, entity, turn: Turn, state) -> None:
+        """Do what *turn* says in *state*: name the message it is about, then stop,
+        leave it for a person, answer, or let the entity go."""
+        from openoutsend.machines.machine import running
+
+        machine = running()
+        message = machine.incoming(entity)
+        if message is None and machine.suppressed(entity):
+            # Suppressed in the seconds the model took: nobody on the list is owed an answer.
+            raise OutsendError(f"{machine.address(entity)} is on the suppression list")
+        if message is None:
+            raise OutsendError(f"{machine.name}:{machine.key(entity)} has no message waiting for an answer")
+        turn.answering = message.pk
+        if turn.stop:
+            machine.stop(entity)
+        elif turn.to == state and not left_for_a_person(turn):
+            machine.answer(entity, turn.message, prompt=self.prompt_for(entity))
+        if self.effect is not None:
+            self.effect(entity, turn)
+
+
+class ReplyFirst(Handler):
+    """A state's handler with the machine's reply turn ahead of it: the turn when a
+    message of the entity's waits and may be taken now, the state's own handler
+    otherwise. It only reads, so ``due()`` and a session's ``brief`` ask it."""
+
+    reads_only = True
+
+    def __init__(self, reply: Reply, state):
+        self.reply = reply
         self.state = state
-        self.follow_up = follow_up
+
+    def run(self, entity, targets: tuple):
+        from openoutsend.machines.machine import running
+
+        if self.reply.when is not None and not self.reply.when(entity):
+            return self.state.handler
+        if running().incoming(entity) is None:
+            return self.state.handler
+        return self.reply.turn(self.state, targets)
+
+    @property
+    def label(self) -> str:
+        return f"reply, then {self.state.handler.label}"
+
+
+class ModelTurn(Decide):
+    """A `Decide` asked of this install's own model (`core/llm.py`), chosen when it
+    runs: a reply's turn, or a follow-up left to the model.
+
+    ``asks`` is the agent's own instructions, which say what the turn decides.
+    ``offers`` narrows the state's targets to what the turn may choose, and ``logs``
+    turns what the model returned into what the move keeps.
+    """
+
+    def __init__(self, *, asks: str, offers: Callable[[tuple], tuple],
+                 logs: Callable[[Decision], Decision] | None = None, **options):
+        super().__init__(**options)
         self.asks = asks
-        """The agent's own instructions: what the turn decides."""
+        self.offers = offers
+        self.logs = logs
 
     @property
     def decided_by(self) -> str:
@@ -307,81 +463,56 @@ class ModelTurn(Decide):
             return run_agent_sync(run).output
 
     def run(self, entity, targets: tuple):
-        return self._logged(super().run(entity, self._offered(targets)))
+        return self._logged(super().run(entity, self.offers(targets)))
 
     def parse(self, answer, targets: tuple):
-        return self._logged(super().parse(answer, self._offered(targets)))
+        return self._logged(super().parse(answer, self.offers(targets)))
 
     def brief(self, entity, state, targets: tuple):
-        """The brief, with the thread written out before the prompt: a session has no message history."""
+        """The brief, with everything that passed written out before the prompt: a
+        session has no message history."""
         from dataclasses import replace
 
-        brief = super().brief(entity, state, self._offered(targets))
+        brief = super().brief(entity, state, self.offers(targets))
         if brief.prompt is None:
             return brief
-        return replace(brief, prompt=self.written_out(entity, brief.prompt))
-
-    @staticmethod
-    def written_out(entity, prompt: str) -> str:
-        """*prompt* after the machine's frame for the entity (the facts about them in it)
-        and everything that passed with them, as text: what a session reads in the model's
-        place."""
-        from openoutsend.machines.machine import running
-
-        machine = running()
-        so_far = machine.transcript(entity) or "Nothing has passed with them yet."
-        return f"{machine.frame(entity)}\n\n## Everything so far\n\n{so_far}\n\n{prompt}"
-
-    def _offered(self, targets: tuple) -> tuple:
-        return (self.state,) if self.follow_up else targets
+        return replace(brief, prompt=written_out(entity, brief.prompt))
 
     def _logged(self, decision):
-        if decision is None or not self.follow_up:
+        if decision is None or self.logs is None:
             return decision
-        return FollowUpTurn(to=decision.to, message=decision.message, follow_up=self.follow_up)
-
-
-class Hold(Decide):
-    """A handler that holds the entity for a person: no model, no timer, no email.
-
-    It never moves the entity itself, so the entity is never due. A person answers them
-    by hand, outside the machine, and moves them on with ``fire(answer=)``, after
-    reading ``brief``: the entity's thread written out, then ``prompt``, which says what
-    the person decides here (text, or a function of the entity). They are offered every
-    state the entity's state has an edge to.
-
-    A fact (a payment, a new request) still moves the entity at once when the state's
-    function checks it first and hands over to the hold otherwise (``return talking``);
-    the function is then marked ``@check``. ``schema`` is the answer's own ``Decision``
-    subclass, for one that records more than where the entity goes (why), and
-    ``effect`` a function of the entity and the answer, run before its move is written.
-    """
-
-    reads_only = True
-
-    def __init__(self, *, prompt: str | Callable[[object], str], schema: type[Decision] = Decision,
-                 effect: Callable[[object, Decision], None] | None = None):
-        if not callable(prompt) and not (isinstance(prompt, str) and prompt.strip()):
-            raise TypeError(f"prompt= must be text or a function of the entity, got {prompt!r}")
-        super().__init__(prompt=prompt if callable(prompt) else (lambda entity: prompt),
-                         schema=schema, effect=effect)
-
-    def __repr__(self) -> str:
-        return f"Hold({self.schema.__name__})"
-
-    def run(self, entity, targets: tuple):
-        """Never a move: only a person's answer, or a fact checked before the hold, moves it."""
-        return None
-
-    def brief(self, entity, state, targets: tuple):
-        """The brief, with the entity's thread written out before the prompt."""
-        from dataclasses import replace
-
-        brief = super().brief(entity, state, targets)
-        return replace(brief, prompt=ModelTurn.written_out(entity, brief.prompt))
+        return self.logs(decision)
 
 
 # ── Helpers ──
+
+
+def written_out(entity, prompt: str) -> str:
+    """*prompt* after the machine's frame for the entity (the facts about them in it)
+    and everything that passed with them, as text: what a session reads in the model's
+    place."""
+    from openoutsend.machines.machine import running
+
+    machine = running()
+    so_far = machine.transcript(entity) or "Nothing has passed with them yet."
+    return f"{machine.frame(entity)}\n\n## Everything so far\n\n{so_far}\n\n{prompt}"
+
+
+def left_for_a_person(turn) -> bool:
+    """Whether *turn*, or a logged decision, left their message for a person."""
+    if isinstance(turn, dict):
+        return bool(turn.get("for_a_person"))
+    return bool(getattr(turn, "for_a_person", False))
+
+
+def _names(name, state) -> bool:
+    """Whether *name* (a state, its stored value or its name) is *state*."""
+    return name in (state, state.value, state.name)
+
+
+def _check_prompt(prompt) -> None:
+    if not callable(prompt) and not (isinstance(prompt, str) and prompt.strip()):
+        raise TypeError(f"prompt= must be text or a function of the entity, got {prompt!r}")
 
 
 def _check_gap(name: str, gap) -> None:
@@ -395,16 +526,30 @@ def _due(gap, entity, since: datetime) -> datetime:
     return since + gap if isinstance(gap, timedelta) else gap(entity, since)
 
 
-def _staying_needs_a_message(state, schema: type[Turn]) -> type[Turn]:
-    """*schema*, refusing an answer that stays in *state* with nothing to send."""
+def _turn_schema(state, schema: type[Turn], for_a_person: bool) -> type[Turn]:
+    """*schema* for a turn taken in *state*: with ``for_a_person`` when the machine
+    allows it, and refusing one that stays with nothing to send and no reason for it."""
 
-    def staying_needs_a_message(self):
-        if self.to == state and not (self.message or "").strip():
+    def sends_or_says_why_not(self):
+        left = left_for_a_person(self)
+        if left and self.to != state:
+            raise ValueError(f"`to` stays {state.value} when the message is left for a person")
+        if self.to == state and not (self.stop or left) and not (self.message or "").strip():
             raise ValueError(f"message is required when `to` is {state.value}")
         return self
 
+    fields = {}
+    if for_a_person:
+        fields["for_a_person"] = (bool, Field(
+            default=False,
+            description=(
+                "True to leave their message for a person to answer. Nothing is sent, and "
+                f"`to` stays {state.value}."
+            ),
+        ))
     return create_model(
         schema.__name__,
         __base__=schema,
-        __validators__={"staying_needs_a_message": model_validator(mode="after")(staying_needs_a_message)},
+        __validators__={"sends_or_says_why_not": model_validator(mode="after")(sends_or_says_why_not)},
+        **fields,
     )

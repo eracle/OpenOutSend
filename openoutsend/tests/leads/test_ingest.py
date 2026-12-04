@@ -15,7 +15,7 @@ from openoutsend.core.sequences import SequenceError
 from openoutsend.leads.ingest import ingest
 from openoutsend.leads.lifecycle import machine_of
 from openoutsend.leads.models import Deal, Lead, Outcome
-from openoutsend.leads.states import COMPLETED, CONVERSING, awaiting, sending
+from openoutsend.leads.states import COMPLETED, CLOSING, awaiting, sending
 from openoutsend.leads.suppression import suppress_email
 from openoutsend.tests.factories import put_in_state, sequence_folder
 
@@ -115,12 +115,12 @@ def test_a_new_sequence_does_not_reopen_a_finished_deal_in_another(relaunch):
 def test_a_re_ingest_never_moves_a_deal_back_to_its_start():
     """Where a conversation is in its sequence is this side's own business."""
     ingest(stream(record()))
-    put_in_state(Deal.objects.get(), CONVERSING)
+    put_in_state(Deal.objects.get(), CLOSING)
 
     ingest(stream(record(reason="re-qualified under a changed ICP")))
 
     deal = Deal.objects.get()
-    assert (deal.state, deal.reason) == (CONVERSING, "re-qualified under a changed ICP")
+    assert (deal.state, deal.reason) == (CLOSING, "re-qualified under a changed ICP")
 
 
 def test_a_sequence_with_no_folder_stores_no_deal(tmp_path):
@@ -259,7 +259,7 @@ def test_a_line_arriving_with_stop_ends_its_deal_stopped():
         [(None, "awaiting_E0"), ("awaiting_E0", "completed")]
 
 
-@pytest.mark.parametrize("state", [awaiting(0), sending(0), CONVERSING])
+@pytest.mark.parametrize("state", [awaiting(0), sending(0), CLOSING])
 def test_a_re_ingest_with_stop_ends_an_open_deal_wherever_it_is(state):
     ingest(stream(record()))
     put_in_state(Deal.objects.get(), state)
@@ -406,7 +406,7 @@ def test_an_address_that_changes_into_a_suppressed_one_is_caught():
 def test_an_opt_out_ends_the_conversation_it_was_in():
     ingest(stream(record()))
     deal = Deal.objects.get()
-    put_in_state(deal, CONVERSING)
+    put_in_state(deal, CLOSING)
 
     suppress_email("Anna@Example.com  ", reason="worded unsubscribe")
 

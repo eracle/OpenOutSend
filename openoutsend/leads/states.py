@@ -7,8 +7,9 @@ folder, and every one has the same shape:
 
     awaiting_E<k>   waiting for step k's day            (a wait)
     sending_E<k>    step k is due, waiting for a box    (the send guards)
-    conversing      every step has gone                 (a conversation over the thread,
-                                                         in an install that holds them)
+    closing         every step has gone                 (a wait: a reply in it is answered,
+                                                         silence ends the deal; only in an
+                                                         install that answers replies)
     completed       over, with `Deal.outcome` saying why
 
 **The state says where the deal is; the outcome says why it ended.** `Outcome` stays a
@@ -19,7 +20,7 @@ declared per folder, where the machine is built.
 """
 from __future__ import annotations
 
-CONVERSING = "conversing"
+CLOSING = "closing"
 COMPLETED = "completed"
 
 #: The queues a pass works (`send_pass.py`): the tags of a deal machine's states.
@@ -35,6 +36,11 @@ def awaiting(number: int) -> str:
 def sending(number: int) -> str:
     """The state of a deal whose step *number* is due and waits for a free box."""
     return f"sending_E{number}"
+
+
+def is_sending(state: str | None) -> bool:
+    """Whether *state* is one where a step is due."""
+    return bool(state) and state.startswith("sending_E")
 
 
 def machine_name(sequence: str) -> str:

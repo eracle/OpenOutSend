@@ -25,30 +25,38 @@ def threads_of(machine: str, entity: str):
     return Thread.objects.filter(machine=machine, entity=str(entity)).order_by("pk")
 
 
-def incoming(machine: str, entity: str) -> Message | None:
+def incoming(machine: str, entity: str, *, left: frozenset = frozenset()) -> Message | None:
     """The message waiting for an answer: a thread's newest turn of theirs that nothing
     of ours has answered since.
 
     A step of a sequence (a send that records its ``step``) is not an answer: it was
     going on its day whoever wrote, so whoever wrote before it is still owed one.
     Turns only, so a bounce or an out-of-office is never one. With several threads
-    waiting, the one stored first.
+    waiting, the one stored first. *left* are the ids of the messages left for a
+    person, which wait for that person and not for this.
     """
     waiting = []
     for thread in threads_of(machine, entity):
         unanswered = _unanswered(thread)
-        if unanswered is not None:
+        if unanswered is not None and unanswered.pk not in left:
             waiting.append(unanswered)
     return min(waiting, key=lambda message: message.pk) if waiting else None
 
 
+def has_written(machine: str, entity: str) -> bool:
+    """Whether they ever wrote in a thread kept against *entity*, answered or not."""
+    return any(not turn.is_outbound for thread in threads_of(machine, entity) for turn in thread.turns())
+
+
 def _unanswered(thread) -> Message | None:
     """*thread*'s newest turn of theirs, unless an answer of ours follows it."""
+    from openoutsend.emails.contacts import is_an_answer
+
     unanswered = None
     for turn in thread.turns().select_related("thread__mailbox"):
         if not turn.is_outbound:
             unanswered = turn
-        elif turn.step is None:
+        elif unanswered is not None and is_an_answer(turn):
             unanswered = None
     return unanswered
 

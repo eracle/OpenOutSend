@@ -15,7 +15,7 @@ from openoutsend.emails.models import DeliveryEvent, Kind, Message
 from openoutsend.emails.project import asks_to_stop, project_pending
 from openoutsend.emails.sync import mirror
 from openoutsend.leads.models import Deal, Outcome, Suppression
-from openoutsend.leads.states import COMPLETED, CONVERSING
+from openoutsend.leads.states import COMPLETED, CLOSING
 from openoutsend.leads.suppression import is_suppressed
 from openoutsend.tests.emails import maillog
 from openoutsend.tests.emails.fake_imap import FakeIMAP, bounce, message
@@ -81,7 +81,7 @@ class TestUndeliverableAddresses:
     def _bounced(self, status, *, email="p@corp.com"):
         """One send to *email*, bounced back with *status*. Returns the deal."""
         box = _box()
-        deal = DealFactory(lead=LeadFactory(email=email), state=CONVERSING)
+        deal = DealFactory(lead=LeadFactory(email=email), state=CLOSING)
         maillog.outbound(box, to=email, message_id="root@infra.com")
         _pass(box, bounce(7, to=SENDER, original="<root@infra.com>",
                           recipient=email, status=status))
@@ -109,7 +109,7 @@ class TestUndeliverableAddresses:
         deal = self._bounced(status)
 
         assert not is_suppressed("p@corp.com")
-        assert deal.state == CONVERSING
+        assert deal.state == CLOSING
 
     @pytest.mark.parametrize("status", ["4.2.2", "5.2.2", None])
     def test_a_recoverable_failure_never_suppresses(self, status):
@@ -121,7 +121,7 @@ class TestUndeliverableAddresses:
         deal = self._bounced(status)
 
         assert not is_suppressed("p@corp.com")
-        assert deal.state == CONVERSING
+        assert deal.state == CLOSING
 
     def test_the_bounce_is_still_recorded_when_it_does_not_suppress(self):
         """Not suppressing is not the same as not noticing: warmth still reads it."""
@@ -210,7 +210,7 @@ class TestTheOptOutWord:
     conversation (both ``test_unsubscribe.py``).
     """
 
-    def _written_to(self, box, *, state=CONVERSING, email="p@corp.com"):
+    def _written_to(self, box, *, state=CLOSING, email="p@corp.com"):
         """A deal whose lead we have written to, resting in *state*."""
         sent = maillog.outbound(box, to=email, message_id=ROOT)
         return DealFactory(lead=LeadFactory(email=email), state=state, mailbox=box,
@@ -255,7 +255,7 @@ class TestTheOptOutWord:
         assert reply.kind == Kind.HUMAN_REPLY
         assert not is_suppressed("p@corp.com")
         deal.refresh_from_db()
-        assert (deal.state, deal.outcome) == (CONVERSING, "")
+        assert (deal.state, deal.outcome) == (CLOSING, "")
 
     def test_our_own_footer_quoted_back_is_not_the_word(self):
         """Every reply quotes the email it answers, and every email of ours carries the word."""
@@ -265,7 +265,7 @@ class TestTheOptOutWord:
         self._they_reply(box, OUR_FOOTER_QUOTED_BACK)
 
         assert not is_suppressed("p@corp.com")
-        assert deal.state == CONVERSING
+        assert deal.state == CLOSING
 
     def test_an_out_of_office_carrying_the_word_suppresses_nobody(self):
         """Nobody wrote it, so nobody asked."""
@@ -278,7 +278,7 @@ class TestTheOptOutWord:
 
         assert reply.kind == Kind.AUTO_REPLY
         assert not is_suppressed("p@corp.com")
-        assert deal.state == CONVERSING
+        assert deal.state == CLOSING
 
     def test_a_bounce_carrying_the_word_suppresses_nobody(self):
         """A report that names no dead address ends nothing, whatever its words."""
@@ -293,7 +293,7 @@ class TestTheOptOutWord:
 
         assert Message.objects.get(direction="in").kind == Kind.BOUNCE
         assert Suppression.objects.count() == 0
-        assert deal.state == CONVERSING
+        assert deal.state == CLOSING
 
 
 @pytest.mark.django_db

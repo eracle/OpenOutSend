@@ -21,7 +21,7 @@ from openoutsend.emails.models import Direction, Message, Thread
 from openoutsend.errors import DraftPending, OutsendError
 from openoutsend.leads.lifecycle import machine_of
 from openoutsend.leads.models import Outcome, PendingDraft
-from openoutsend.leads.states import COMPLETED, CONVERSING, awaiting, machine_name, sending
+from openoutsend.leads.states import COMPLETED, CLOSING, awaiting, machine_name, sending
 from openoutsend.send_pass import run_send_pass
 from openoutsend.tests.emails import maillog
 from openoutsend.tests.factories import DealFactory, LeadFactory, UserFactory, put_in_state
@@ -129,7 +129,7 @@ class TestResumingWithAnAnswer:
 
         assert result.opened == 1
         deal.refresh_from_db()
-        assert deal.state == CONVERSING
+        assert deal.state == CLOSING
         assert deal.email_subject == "Quick one"
         sent = Message.objects.get(direction=Direction.OUTBOUND)
         assert (sent.step, sent.subject, sent.body_text) == (0, "Quick one", "Saw you're hiring.")
@@ -212,7 +212,7 @@ class TestResumingWithAnAnswer:
 
         write.assert_called_once()
         assert result.opened == 1
-        assert deal.state == CONVERSING
+        assert deal.state == CLOSING
         assert PendingDraft.objects.count() == 0
 
 
@@ -243,7 +243,7 @@ class TestALaterStep:
 
         assert result.stepped == 1
         deal.refresh_from_db()
-        assert deal.state == CONVERSING
+        assert deal.state == CLOSING
         sent = Message.objects.get(thread=deal.thread, direction=Direction.OUTBOUND, step=1)
         assert sent.subject == "Which of the ten was wrong?"
         assert sent.body_text == "Tell me who pays."
@@ -280,7 +280,7 @@ class TestALaterStep:
 
 def _wrote_back(box, address="lead@acme.com"):
     """A deal in its conversation whose lead answered the opener — owed a reply."""
-    deal = DealFactory(lead=LeadFactory(email=address), state=CONVERSING, mailbox=box,
+    deal = DealFactory(lead=LeadFactory(email=address), state=CLOSING, mailbox=box,
                        email_subject="Ten leads", fields={"price": "$20"})
     thread = _in_thread(deal, box)
     maillog.outbound(box, thread=thread, to=address, step=0,
@@ -353,9 +353,9 @@ class TestAReply:
             run_send_pass(agent_draft=AgentDraft(active=True, body="Which ones?"))
 
         move = machine_of(deal).history(deal.pk)[-1]
-        assert (move.from_state, move.to_state) == (CONVERSING, CONVERSING)
+        assert (move.from_state, move.to_state) == (CLOSING, CLOSING)
         assert move.decided_by == "agent"
-        assert deal.state == CONVERSING
+        assert deal.state == CLOSING
 
     def test_a_refused_send_is_counted_and_does_not_raise(self, no_mail, site_config):
         deal = _wrote_back(maillog.mailbox())

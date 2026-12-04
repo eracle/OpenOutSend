@@ -19,7 +19,7 @@ from openoutsend.emails.steps.send import Plan
 from openoutsend.leads import lifecycle
 from openoutsend.leads.lifecycle import machine_for, machine_of, opening_step
 from openoutsend.leads.models import Deal, Outcome, Suppression
-from openoutsend.leads.states import COMPLETED, CONVERSING, awaiting, machine_name, sending
+from openoutsend.leads.states import COMPLETED, CLOSING, awaiting, machine_name, sending
 from openoutsend.planner import due_deals
 from openoutsend.tests.emails import maillog
 from openoutsend.tests.factories import DealFactory, LeadFactory, put_in_state, sequence_folder
@@ -34,7 +34,7 @@ STEPS = {
 
 ONE_STEP = {"E0-a.prompt.j2": "Write."}
 
-OPEN_STATES = [awaiting(0), sending(0), awaiting(1), sending(1), awaiting(2), sending(2), CONVERSING]
+OPEN_STATES = [awaiting(0), sending(0), awaiting(1), sending(1), awaiting(2), sending(2), CLOSING]
 
 
 @pytest.fixture
@@ -101,7 +101,7 @@ def test_a_folder_becomes_two_states_a_step_then_the_conversation_and_the_end(ma
     assert graph.name == f"deal-{relaunch}" == machine_name(relaunch)
     assert [state.value for state in graph.states] == [
         "awaiting_E0", "sending_E0", "awaiting_E1", "sending_E1", "awaiting_E2", "sending_E2",
-        "conversing", "completed",
+        "closing", "completed",
     ]
     assert machine.initial.value == "awaiting_E0"
     assert [state.kind for state in graph.states].count("final") == 1
@@ -110,15 +110,14 @@ def test_a_folder_becomes_two_states_a_step_then_the_conversation_and_the_end(ma
 def test_every_state_has_its_one_handler_and_its_edges(machine):
     graph = machine.graph()
 
-    assert [state.handler for state in graph.states] == [
-        "Awaiting", "Sending", "Awaiting", "Sending", "Awaiting", "Sending", "Conversing", None,
-    ]
+    own = ["Awaiting", "Sending", "Awaiting", "Sending", "Awaiting", "Sending", "Closing"]
+    assert [state.handler for state in graph.states] == [*[f"reply, then {name}" for name in own], None]
     assert sorted(graph.edges) == sorted([
         ("awaiting_E0", "sending_E0"), ("awaiting_E0", "awaiting_E1"), ("awaiting_E0", "awaiting_E2"),
         ("sending_E0", "awaiting_E1"),
         ("awaiting_E1", "sending_E1"), ("sending_E1", "awaiting_E2"),
-        ("awaiting_E2", "sending_E2"), ("sending_E2", "conversing"),
-        ("conversing", "conversing"),
+        ("awaiting_E2", "sending_E2"), ("sending_E2", "closing"),
+        *[(state, state) for state in OPEN_STATES],
         *[(state, "completed") for state in OPEN_STATES],
     ])
 
@@ -128,9 +127,10 @@ def test_a_one_step_folder_has_no_later_step_to_open_with(tmp_path):
 
     graph = single.graph()
 
-    assert [state.value for state in graph.states] == ["awaiting_E0", "sending_E0", "conversing", "completed"]
-    assert ("sending_E0", "conversing") in graph.edges
-    assert [target for source, target in graph.edges if source == "awaiting_E0"] == ["sending_E0", "completed"]
+    assert [state.value for state in graph.states] == ["awaiting_E0", "sending_E0", "closing", "completed"]
+    assert ("sending_E0", "closing") in graph.edges
+    targets = [target for source, target in graph.edges if source == "awaiting_E0"]
+    assert targets == ["sending_E0", "completed", "awaiting_E0"]
 
 
 # ── A folder with no conversation ──
@@ -149,8 +149,8 @@ def test_conversations_are_off_unless_the_install_turns_them_on(monkeypatch, mac
     unset = machine_for(sequences.named(relaunch))
 
     assert unset is not machine
-    assert "conversing" not in [state.value for state in unset.graph().states]
-    assert "conversing" in [state.value for state in machine.graph().states]
+    assert "closing" not in [state.value for state in unset.graph().states]
+    assert "closing" in [state.value for state in machine.graph().states]
 
 
 def test_a_folder_with_no_conversation_ends_at_its_last_send(broadcast):
@@ -196,7 +196,7 @@ def test_a_deal_reads_its_state_from_its_folders_machine(machine, relaunch):
     assert machine.state_of(deal.pk) is machine.initial
     assert list(Deal.objects.in_state(awaiting(0))) == [deal]
     assert list(Deal.objects.open()) == [deal]
-    assert not Deal.objects.in_state(sending(0), CONVERSING, COMPLETED).exists()
+    assert not Deal.objects.in_state(sending(0), CLOSING, COMPLETED).exists()
 
 
 def test_a_deal_never_started_has_no_state():
@@ -302,8 +302,8 @@ def test_the_last_send_moves_the_deal_to_its_conversation(machine, relaunch, box
 
     move = machine.fire(deal.pk, entity=deal)
 
-    assert (move.from_state, move.to_state) == ("sending_E2", "conversing")
-    assert (deal.state, Deal.objects.get(pk=deal.pk).outcome) == (CONVERSING, "")
+    assert (move.from_state, move.to_state) == ("sending_E2", "closing")
+    assert (deal.state, Deal.objects.get(pk=deal.pk).outcome) == (CLOSING, "")
     assert deal.thread.messages.order_by("pk").last().body_text == "Last note, Asha."
 
 
@@ -557,6 +557,161 @@ def test_an_unknown_name_is_no_attribute(tmp_path):
         lifecycle.nope
 
     assert not hasattr(lifecycle, "__nope__")
+
+
+# ── A lead who wrote ──
+
+
+def _they_wrote(deal, **options) -> Message:
+    return maillog.inbound(deal.mailbox, thread=deal.thread, sender=deal.lead.email, **options)
+
+
+def _we_answered(deal, theirs) -> Message:
+    return maillog.outbound(deal.mailbox, thread=deal.thread, to=deal.lead.email, body="Here is the answer.",
+                            sent_at=theirs.sent_at)
+
+
+def test_a_step_sent_as_written_is_skipped_for_a_lead_who_has_written(machine, relaunch, box):
+    """The script was written for someone silent. The deal moves on with nothing sent."""
+    deal = _written_to(_deal(relaunch), box, sending(1))
+    _we_answered(deal, _they_wrote(deal))
+    deal.plan = Plan(box)
+
+    move = machine.fire(deal.pk, entity=deal)
+
+    assert (move.from_state, move.to_state, move.decided_by) == ("sending_E1", "awaiting_E2", "code")
+    assert list(deal.thread.messages.filter(step__isnull=False).values_list("step", flat=True)) == [0]
+
+
+def test_a_skipped_last_step_still_ends_a_broadcast_deal(broadcast, relaunch, box):
+    deal = _written_to(_deal(relaunch), box, sending(2))
+    _we_answered(deal, _they_wrote(deal))
+
+    move = broadcast.fire(deal.pk, entity=deal)
+
+    assert move.to_state == "completed"
+    assert deal.thread.messages.filter(step__isnull=False).count() == 1
+
+
+def test_a_step_written_from_a_prompt_still_goes_to_a_lead_who_has_written(tmp_path, box):
+    """The model reads everything that passed, so its step is not the script."""
+    from openoutsend.core.agents.outreach import Email
+
+    steps = {name: body for name, body in STEPS.items() if not name.startswith("E1")}
+    name = sequence_folder(tmp_path, "asking", {**steps, "E1-3d-nudge.prompt.j2": "Ask what they thought."})
+    deal = _written_to(_deal(name), box, sending(1))
+    _we_answered(deal, _they_wrote(deal))
+    deal.plan = Plan(box)
+
+    with patch("openoutsend.leads.summaries.materialize_profile_summary_if_missing"), \
+            patch("openoutsend.core.agents.outreach.write_email", return_value=Email(message="What did you think?")):
+        move = machine_of(deal).fire(deal.pk, entity=deal)
+
+    assert move.to_state == awaiting(2)
+    assert deal.thread.messages.order_by("pk").last().body_text == "What did you think?"
+
+
+def test_no_step_goes_to_a_lead_owed_an_answer(broadcast, relaunch, box):
+    """In an install that answers no replies, the deal waits for a person's answer."""
+    deal = _written_to(_deal(relaunch), box, sending(1))
+    theirs = _they_wrote(deal)
+    deal.plan = Plan(box)
+
+    assert broadcast.fire(deal.pk, entity=deal) is None
+    assert due_deals() == []
+
+    _we_answered(deal, theirs)
+
+    assert broadcast.fire(deal.pk, entity=deal).to_state == awaiting(2)
+
+
+def test_no_step_goes_to_a_lead_owed_an_answer_in_another_machines_thread(broadcast, relaunch, box):
+    deal = _written_to(_deal(relaunch), box, sending(1))
+    elsewhere = Thread.objects.create(mailbox=box, machine="customer", entity="7")
+    maillog.outbound(box, thread=elsewhere, to=deal.lead.email)
+    maillog.inbound(box, thread=elsewhere, sender=deal.lead.email)
+    deal.plan = Plan(box)
+
+    assert broadcast.fire(deal.pk, entity=deal) is None
+    assert deal.thread.messages.count() == 1
+
+
+def test_a_reply_that_lands_while_a_step_is_written_holds_it(machine, relaunch, box):
+    from openoutsend.emails.steps.send import send_step
+
+    deal = _written_to(_deal(relaunch), box, sending(1))
+    step = machine.states(sending(1)).handler.file
+
+    with patch("openoutsend.emails.steps.send._written",
+               side_effect=lambda *args: (_they_wrote(deal), ("", "Did they fit, Asha?", ""))[1]):
+        assert send_step(deal, step, Plan(box)) is False
+
+    assert deal.thread.messages.filter(direction="out").count() == 1
+
+
+def test_a_send_the_receiver_refused_answers_nothing(relaunch, box):
+    from openoutsend.emails.contacts import owed_an_answer
+    from openoutsend.emails.models import DeliveryEvent
+
+    deal = _written_to(_deal(relaunch), box, awaiting(1))
+    theirs = _they_wrote(deal)
+    attempt = _we_answered(deal, theirs)
+    DeliveryEvent.objects.create(message=attempt, status=DeliveryEvent.Status.ERROR)
+
+    assert owed_an_answer(deal.lead.email) == theirs
+    assert machine_of(deal).incoming(deal) == theirs
+
+
+def test_nobody_owed_an_answer_is_closed_for_silence(machine, relaunch, box):
+    from openoutsend.leads.conversing import replies_held
+
+    deal = _written_to(_deal(relaunch), box, CLOSING)
+    put_in_state(deal, CLOSING, at=november(13))
+    theirs = _they_wrote(deal)
+
+    with on(november(30)), replies_held():
+        assert machine.fire(deal.pk) is None
+        _we_answered(deal, theirs)
+        assert machine.fire(deal.pk).to_state == "completed"
+
+
+def test_a_held_reply_turn_calls_no_model_and_leaves_the_state_to_its_own_handler(machine, relaunch, box):
+    from openoutsend.leads.conversing import replies_held
+
+    deal = _written_to(_deal(relaunch), box, awaiting(1))
+    _they_wrote(deal)
+
+    with replies_held():
+        assert machine.fire(deal.pk) is None
+    with pytest.raises(ValueError, match="no LLM API key"):
+        machine.fire(deal.pk)
+
+
+def test_a_store_that_held_conversations_has_them_renamed_to_closing(relaunch):
+    """The migration rewrites the state's name wherever a deal machine's rows keep it."""
+    from importlib import import_module
+
+    from agentic_fsm.backends.django.models import CurrentState, LogEntry
+    from django.apps import apps
+
+    deal = _deal(relaunch)
+    name = machine_name(relaunch)
+    CurrentState.objects.filter(machine=name, entity=str(deal.pk)).update(state="conversing")
+    for from_state, to_state in (("sending_E2", "conversing"), ("conversing", "conversing")):
+        LogEntry.objects.create(machine=name, entity=str(deal.pk), from_state=from_state, to_state=to_state,
+                                decided_by="code", decision={"to": to_state, "message": "Thanks."}, at=november(13))
+    elsewhere = LogEntry.objects.create(machine="customer", entity="7", from_state=None, to_state="conversing",
+                                        decided_by="code", decision=None, at=november(13))
+
+    migration = import_module("openoutsend.leads.migrations.0011_conversing_is_closing")
+    migration.rename("conversing", "closing")(apps, None)
+
+    moves = LogEntry.objects.filter(machine=name, entity=str(deal.pk)).order_by("pk")
+    assert deal.state == CLOSING
+    assert [(m.from_state, m.to_state, (m.decision or {}).get("to")) for m in moves][-2:] == [
+        ("sending_E2", "closing", "closing"), ("closing", "closing", "closing")]
+    elsewhere.refresh_from_db()
+    assert elsewhere.to_state == "conversing"
 
 
 # ── A folder edited under its deals ──

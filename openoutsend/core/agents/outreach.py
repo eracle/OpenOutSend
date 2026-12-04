@@ -9,8 +9,8 @@ from), then the step's prompt as rendered (``core/sequences.py``; cold's opener 
 
 **It writes and decides nothing.** Which step a deal is owed is its state and when it
 is due is that state's wait (``leads/lifecycle.py``), so the model is only ever asked
-for the words. Whether a conversation goes on or ends is asked once the steps have
-gone, of the turn that answers a reply (``leads/conversing.py``).
+for the words. Whether a deal goes on or ends is asked of the turn that answers a
+reply (``leads/conversing.py``).
 
 **The rules live in the prompts, not in a check after the fact.** The frame carries
 the ones every message shares (the Mom Test strategy, what the writer can do, how a

@@ -64,8 +64,8 @@ and exits 0 when every line became a row. Its database is
 `OUTSEND_DATABASE_URL` puts it in Postgres) and it migrates itself on first run, so a fresh install
 is an ingest that works rather than a traceback.
 
-**`outsend send` is one pass**: it reads the mail, answers every conversation with a reply waiting
-(in an install that holds them), sends every later step whose day has come, opens as many first
+**`outsend send` is one pass**: it reads the mail, answers every lead with a reply waiting
+(in an install that answers replies), sends every later step whose day has come, opens as many first
 emails as the guards allow *right now*, and exits. Reading first is what makes the rest honest — an opt-out that arrived overnight suppresses the
 person before anything is written to them. That is the form a timer wants, and it is what the cron
 line fires.
@@ -109,13 +109,14 @@ sending window is holding every box right now). No count yet — it is one pass 
 Don't pass `--agent-draft` unless you intend to answer every `draft_pending` it raises; without it,
 `AI_MODEL` writes every opener and step as before.
 
-**Replies come first**, in an install that holds conversations (`OUTSEND_CONVERSATIONS=on`). A lead
-in their conversation who wrote back is handed over before any step,
-with `step: "reply"`, the line they were piped with as `fields`, and the whole thread followed by how
-to answer it as `prompt`. Answer with `--body` alone: it goes in their thread at once, whatever the
-send clocks say, and is logged as a turn decided by `agent`. Ending the conversation is not an answer
-`--agent-draft` takes: `agfsm fire deal-<sequence>:<id> --answer '{"to": "completed",
-"outcome": "not_interested"}'` does that for one deal.
+**Replies come first**, in an install that answers replies (`OUTSEND_CONVERSATIONS=on`). A lead
+who wrote back, in whatever state their deal rests, is handed over before any step,
+with `step: "reply"`, the line they were piped with as `fields`, and everything that passed with
+them followed by how to answer it as `prompt`. Answer with `--body` alone: it goes in their thread
+at once, whatever the send clocks say, and is logged as a turn decided by `agent`. Ending the deal
+or stopping is not an answer `--agent-draft` takes: `agfsm fire deal-<sequence>:<id> --answer
+'{"to": "completed", "outcome": "not_interested"}'` ends one deal, and `--answer '{"to":
+"completed", "stop": true}'` honours a request to be left alone.
 
 **`--agent-draft` also drops the model out of
 `outsend check`'s requirements for that run** — `OUTSEND_AI_MODEL`/`OUTSEND_LLM_API_KEY` are never
@@ -157,21 +158,28 @@ state's own work. After the last send the deal is `completed`, with an outcome s
 when nothing more was owed. `agfsm --machine openoutsend.leads.lifecycle:cold show` prints the
 built-in sequence's graph, and any folder under `~/.openoutsend/sequences/` by its name.
 
-**A conversation after the last step is something an install turns on**, with
-`OUTSEND_CONVERSATIONS=on`. The deal then rests in `conversing` after its last send, in place of
-ending there. Without it a sequence is a broadcast: a reply is stored and read by a person, and no
-model writes to anyone unattended.
+**Answering replies is something an install turns on**, with `OUTSEND_CONVERSATIONS=on`. Without it
+a sequence is a broadcast: a reply is stored and read by a person, and no model writes to anyone
+unattended.
 
-**A reply never stops a step, and is answered in the conversation.** A sequence's steps are written
-for a list, so each goes on its day whether or not the lead wrote back. Once the last one has gone,
-the model reads the whole history and answers whoever wrote, a reply that arrived during the steps
-included, or ends the conversation and says why. **Five working days of silence close it** as
-`unresponsive`, counted from the last turn, and never while a message waits for an answer. Nothing
-nudges between steps: a second touch is a second step file.
+**A reply is answered in whatever state the deal rests.** The pass that reads it takes one turn: the
+model reads everything that passed with the lead and answers, and the deal stays where it is; or it
+ends the deal and says why; or it reads a request to be left alone and stops, which puts the address
+on the suppression list. An answer is a move, so the step that follows falls due its days after the
+answer. After the last send the deal rests in `closing`, where a reply is still answered, and **five
+working days of silence close it** as `unresponsive`, counted from the last move and never while a
+message waits for an answer. Nothing nudges between steps: a second touch is a second step file.
 
-**Asking to stop is honoured by code, on any step.** Every email's footer names the way out. A reply
-whose own text carries the word `stop` suppresses the address when the mail pass reads it, and so
-does mail to the unsubscribe alias. Any other wording is read by the model in the conversation.
+**Nobody owed an answer is sent anything else.** A lead with a message of theirs unanswered, in any
+sequence, gets no step until they have their answer: the model's, or a person's in an install that
+answers none. A step sent as written (`.email.j2`) is skipped for a lead who has written in the
+deal's thread, since the script was written for someone silent; a step written from a prompt still
+goes, because the model reads the conversation.
+
+**Asking to stop is honoured on any step.** Every email's footer names the way out. A reply whose
+own text carries the word `stop` suppresses the address when the mail pass reads it, and so does
+mail to the unsubscribe alias. Any other wording, and an insult, is read by the model in the turn
+that answers the reply.
 
 Working days are Monday–Friday, and first emails wait for them too;
 `OUTSEND_ENFORCE_WEEKEND_PAUSE=off` makes every day one, so the install sends at weekends and counts
@@ -218,12 +226,12 @@ outsend send --sequence after-a-demo                    # or in this one alone
   `"stop": true` ends the deal where it stands, with the outcome `stopped`.
 - **A pass sends every sequence**, cold among them, in one queue, longest due first, because they all
   spend the same boxes' cap, spacing and window, and **at most one message per address**. `--sequence
-  F` narrows a pass to `F`. Reading the mail and holding the conversations are never narrowed.
-- **A folder can say how its conversation is held**, in one more file,
-  `conversation[-<days>d].prompt.j2`: the prompt the model answers replies from after the last step,
-  rendered like a step, and the working days of silence that close the conversation. Without it the
-  built-in prompt, which says when a conversation ends, and five days. It is read only by an install that
-  holds conversations (`OUTSEND_CONVERSATIONS=on`).
+  F` narrows a pass to `F`. Reading the mail and answering replies are never narrowed.
+- **A folder can say how its replies are answered**, in one more file,
+  `conversation[-<days>d].prompt.j2`: the prompt the model answers replies from, in any state,
+  rendered like a step, and the working days of silence that close the deal after its last step.
+  Without it the built-in prompt, which says when a deal ends, and five days. It is read only by an
+  install that answers replies (`OUTSEND_CONVERSATIONS=on`).
 - **A step removed or renumbered while deals rest on it** leaves them in a state the folder no longer
   has. The pass names each such deal and stops, rather than guess where it belongs.
 - **Every send records** its sequence, its step, the step file's path, the prompt as rendered and,
@@ -317,9 +325,9 @@ came across with the transport now assert against this side's own models.
 | `openoutsend/core/` | app `outsend_core` — the outreach agent, its templates, the sending window, and the stored site configuration |
 | `openoutsend/docs/` | how the agent and its templating work |
 | `openoutsend/sequences/` | the built-in cold sequence, one prompt file per step |
-| `openoutsend/leads/lifecycle.py` | the deal machine ([AgenticFSM](https://github.com/eracle/AgenticFSM)): a sequence folder read as a machine, one per folder, with a wait and a send per step, then the conversation when the install holds them; the state and a log of each move live in the library's `agentic_fsm_*` tables under `deal-<sequence>`. `agfsm --machine openoutsend.leads.lifecycle:cold show` prints one |
-| `openoutsend/leads/conversing.py` | a deal's conversation: the prompt the model answers from, and what a turn records |
-| `openoutsend/machines/` | three handlers for any AgenticFSM machine whose entities have an address, a deal or not, given to a state (`State(handler=)`) or handed over to by a state's function. A `Wait` says "not now" for a time counted from the entity's newest move in the library's log, then moves it on. A `Recheck` comes back to the entity by email: with a message waiting, the model answers in the thread (a logged move from the state to itself) or moves the entity along one of the state's edges; while it is quiet, each of its `follow_ups` is sent on its day, written text or left to the model, as one logged move (the first may open the thread, with `subject=` and `mailbox=`); after the last, silence moves the entity on. A `Hold` keeps the entity for a person: no model, no timer, no email, so it is never due; the person answers by hand and moves it on with `fire(answer=)`, after reading `brief`, the thread written out and then the hold's prompt, while a fact the state's function checks first still moves it at once. `MailMachine` runs all three and keeps each thread against its machine and entity. `openoutsend.setup()` starts Django for a program that calls any of this in its own process. The docstring of `machines/__init__.py` has an example |
+| `openoutsend/leads/lifecycle.py` | the deal machine ([AgenticFSM](https://github.com/eracle/AgenticFSM)): a sequence folder read as a machine, one per folder, with a wait and a send per step, then a closing wait when the install answers replies, which it does in every state; the state and a log of each move live in the library's `agentic_fsm_*` tables under `deal-<sequence>`. `agfsm --machine openoutsend.leads.lifecycle:cold show` prints one |
+| `openoutsend/leads/conversing.py` | a deal's reply turn: the prompt the model answers from, and what a turn records |
+| `openoutsend/machines/` | what any AgenticFSM machine whose entities have an address, a deal or not, needs to write to them. Two handlers are given to a state (`State(handler=)`) or handed over to by a state's function. A `Wait` says "not now" for a time counted from the entity's newest move in the library's log, then moves it on. A `Recheck` comes back to the entity by email while they are quiet: each of its `follow_ups` is sent on its day, written text or left to the model, as one logged move (the first may open the thread, with `subject=` and `mailbox=`); after the last, silence moves the entity on. `MailMachine(reply=Reply(...))` answers whoever writes, in every state, ahead of the state's own handler: the model answers in the thread and the entity stays (a logged move from the state to itself), says `stop` (the address is suppressed, in every machine), leaves the message for a person where the machine allows it, or moves the entity to an ending state the machine names. **Nobody owed an answer gets anything else**: a `Recheck` waits, and the machine refuses any send but the answer. `MailMachine` keeps each thread against its machine and entity. `openoutsend.setup()` starts Django for a program that calls any of this in its own process. The docstring of `machines/__init__.py` has an example |
 | `openoutsend/planner.py` | the send guards: which box may carry a due send, and when the next can go |
 | `openoutsend/settings.py` | this repo's own Django settings — one host of the apps, not the only one |
 | `openoutsend/defaults.py` | what any host must splat: `APPS`, `state_dir()`, `app_settings()` |
@@ -358,7 +366,7 @@ The environment is the operator seam — the only way in a timer has:
 | `OUTSEND_DAILY_CAP` | a resend install's first contacts per day; 50 by default |
 | `OUTSEND_ENFORCE_WARM_CAPACITY` | `on` holds a mailbox to the warmup ramp: 5 first contacts a day, then ×1.25 a day above what its Sent folder shows it carried; off by default, and a mailbox may then make 100 a day |
 | `OUTSEND_REPLY_TO` | a resend install's reply address, on a domain whose MX is Resend Inbound; unset, replies are not read |
-| `OUTSEND_CONVERSATIONS` | `on` ends every sequence in a conversation, where the model answers whoever wrote back; off by default, and a sequence then ends with its last step |
+| `OUTSEND_CONVERSATIONS` | `on` has the model answer whoever writes back, in whatever state their deal rests, and keeps a deal open for a quiet period after its last step; off by default, and a sequence then ends with its last step and a reply waits for a person |
 | `OUTSEND_HOME` / `OUTSEND_DB` | where the store lives |
 | `OUTSEND_DATABASE_URL` | `postgres://user:pass@host:5432/name` puts the store in Postgres instead of the SQLite file; install `openoutsend[postgres]` |
 

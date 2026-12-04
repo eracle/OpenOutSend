@@ -1,8 +1,8 @@
 """The suppression list — the door, and the last gate before a message is built.
 
 Three writers reach it: the mail pass, when an opt-out lands in the box
-(`emails/project.py`), a conversation's turn that read a worded one
-(`leads/conversing.py`), and ingest, which checks it on every row that arrives. One reader matters more than either — `emails/sender.suppressed`,
+(`emails/project.py`), a reply turn that read a worded one, in any machine
+(`machines/handlers.py`), and ingest, which checks it on every row that arrives. One reader matters more than either — `emails/sender.suppressed`,
 which asks again at send time, because an unsubscribe can land in the seconds an LLM
 call takes.
 
@@ -43,8 +43,9 @@ def suppress_email(
 ) -> int:
     """Put *address* on the list for good and end its open conversations.
 
-    ``leaving`` is a deal whose own step is suppressing the address and ends it by its
-    own move (a turn that read a worded unsubscribe), so it is not ended a second time.
+    ``leaving`` is the entity whose own turn is suppressing the address (a reply that
+    asked to stop). When it is a deal, its own handler ends it, so it is not fired here
+    from inside its own move; any other machine's entity has no deal to leave out.
 
     Returns the number of deals ended — the deals rather than the leads, because the
     duty is to stop emailing and a deal is what would have emailed them. A deal that
@@ -94,7 +95,7 @@ def _end_open_deals(email: str, outcome: str, leaving) -> int:
 
     ended = 0
     open_deals = Deal.objects.filter(lead__email__iexact=email).open().select_related("lead")
-    if leaving is not None:
+    if isinstance(leaving, Deal):
         open_deals = open_deals.exclude(pk=leaving.pk)
     for deal in open_deals:
         deal.outcome = outcome

@@ -37,7 +37,7 @@ from datetime import timedelta
 
 from django.utils import timezone
 
-from openoutsend.leads.states import CONVERSING, SENDING
+from openoutsend.leads.states import SENDING
 
 # ── What is due ───────────────────────────────────────────────────
 
@@ -46,11 +46,14 @@ def due_deals(sequence: str | None = None) -> list:
     """The deals whose step is due, longest-due first, each with its ``step``.
 
     Due is the state: a deal in a `sending` state of its sequence's machine. One with
-    no address is not here: it rests until an enrichment fills the address in.
+    no address is not here: it rests until an enrichment fills the address in. Neither
+    is one whose lead is owed an answer: nothing is sent to them until they have it
+    (`emails/contacts.owed_an_answer`), so the step waits behind the answer.
     **Suppression is not a filter**: an opt-out ends every open deal of its address
     when it lands, so the state already carries the answer, and
     `emails/sender.suppressed` asks the list again after the email is written.
     """
+    from openoutsend.emails.contacts import normalize, owed_addresses
     from openoutsend.leads.models import Deal
 
     waiting = (
@@ -61,10 +64,11 @@ def due_deals(sequence: str | None = None) -> list:
         .order_by("entered_at", "pk")
     )
     machine_of = machines()
+    owed = owed_addresses()
     due = []
     for deal in waiting:
         state = _state_of(deal, machine_of(deal))
-        if SENDING in state.tags:
+        if SENDING in state.tags and normalize(deal.lead.email) not in owed:
             deal.due_step = state.handler.file
             due.append(deal)
     return due
@@ -100,20 +104,41 @@ def waiting_to_open(sequence: str | None = None):
 
 
 def conversations_waiting() -> list:
-    """Each deal in its conversation with a message waiting for an answer, oldest message first.
+    """Each open deal with a message waiting for its machine's answer, in whatever state
+    it rests, oldest message first. None in an install that answers no replies.
 
     Never narrowed to a sequence: whoever wrote in is answered in whichever pass reads
     the mail.
     """
+    from openoutsend.core.conf import conversations
     from openoutsend.leads.models import Deal
 
+    if not conversations():
+        return []
     machine_of = machines()
     waiting = []
-    for deal in Deal.objects.in_state(CONVERSING).select_related("lead", "mailbox", "thread"):
+    written_to = Deal.objects.open().filter(pk__in=_deals_written_in())
+    for deal in written_to.select_related("lead", "mailbox", "thread"):
         message = machine_of(deal).incoming(deal)
         if message is not None:
             waiting.append((message.pk, deal))
     return [deal for _, deal in sorted(waiting, key=lambda pair: pair[0])]
+
+
+def _deals_written_in() -> set[int]:
+    """The ids of the deals somebody wrote in a thread of: the only ones that can have
+    a message waiting, so the rest are never loaded."""
+    from openoutsend.emails.models import Direction, Kind, Message
+    from openoutsend.leads.states import machine_name
+
+    entities = (
+        Message.objects
+        .filter(direction=Direction.INBOUND, kind=Kind.HUMAN_REPLY,
+                thread__machine__startswith=machine_name(""))
+        .values_list("thread__entity", flat=True)
+        .distinct()
+    )
+    return {int(entity) for entity in entities if entity.isdigit()}
 
 
 def _scoped(deals, sequence: str | None):

@@ -1,9 +1,10 @@
-"""A deal's conversation: the turn the model takes, what ending records, and silence.
+"""A deal's reply turn: what the model answers, what ending and stopping record, and silence.
 
-Every step of the deal's sequence has gone and it rests in `conversing`. The lead writes
-back, and the model (or a session in its place) answers in the thread or ends the deal.
-What every `Recheck` does (nothing incoming, a turn's validation, silence counted from
-the last turn) is tested once, in ``machines/test_machines.py``; this is the deal's own.
+Most of these deals have had every step and rest in `closing`; the turn is the same in
+any state, and the ones taken during the steps are at the end. The lead writes back,
+and the model (or a session in its place) answers in the thread, ends the deal or stops.
+What every reply turn does (nothing incoming, a turn's validation, the guard) is tested
+once, in ``machines/test_machines.py``; this is the deal's own.
 Days are fixed dates of November 2026 (the 13th is a Friday) on a UTC clock with the
 weekend pause on.
 """
@@ -20,9 +21,9 @@ from openoutsend.emails.models import Thread
 from openoutsend.leads import conversing
 from openoutsend.leads.lifecycle import machine_of
 from openoutsend.leads.models import Deal, Outcome
-from openoutsend.leads.states import COMPLETED, CONVERSING, awaiting, machine_name
+from openoutsend.leads.states import COMPLETED, CLOSING, awaiting, machine_name
 from openoutsend.leads.suppression import is_suppressed
-from openoutsend.machines.handlers import ModelTurn
+from openoutsend.machines.handlers import ModelTurn, written_out
 from openoutsend.tests.emails import maillog
 from openoutsend.tests.factories import DealFactory, LeadFactory, model_saying, put_in_state, sequence_folder
 
@@ -63,14 +64,14 @@ def lead():
 
 @pytest.fixture
 def deal(box, lead):
-    """A cold deal in its conversation, its one email sent."""
+    """A cold deal past its last step, its one email sent."""
     return in_conversation(box, lead)
 
 
-def in_conversation(box, lead, sequence: str = "cold", **options) -> Deal:
-    """A deal of *sequence* resting in `conversing`, with the thread its email opened."""
+def in_conversation(box, lead, sequence: str = "cold", state: str = CLOSING, **options) -> Deal:
+    """A deal of *sequence* resting in *state*, with the thread its email opened."""
     deal = DealFactory(lead=lead, sequence=sequence, mailbox=box, email_subject="Your ten leads",
-                       state=CONVERSING, **options)
+                       state=state, **options)
     deal.thread = Thread.objects.create(mailbox=box, machine=machine_name(sequence), entity=str(deal.pk))
     deal.save(update_fields=["thread"])
     maillog.outbound(box, thread=deal.thread, to=lead.email, subject="Your ten leads", body=OPENER, step=0)
@@ -95,13 +96,18 @@ def sent_in(deal) -> list:
     return list(deal.thread.messages.filter(direction="out").order_by("pk"))
 
 
+def turn(theirs, **fields) -> dict:
+    """A deal's turn as its move logs it: every field, and the message of theirs it is about."""
+    return {"message": None, "stop": False, "answering": theirs.pk, "outcome": None, **fields}
+
+
 # ── A turn ──
 
 
 def test_the_models_answer_is_sent_in_the_deals_thread(deal):
     reply = they_wrote(deal)
 
-    with model_saying(to="conversing", message="Thanks. Where did she go?"):
+    with model_saying(to="closing", message="Thanks. Where did she go?"):
         machine_of(deal).fire(deal.pk)
 
     _, answer = sent_in(deal)
@@ -112,28 +118,28 @@ def test_the_models_answer_is_sent_in_the_deals_thread(deal):
     assert machine_of(deal).incoming(deal) is None
 
 
-def test_an_answer_is_logged_as_a_move_from_the_conversation_to_itself(deal):
-    they_wrote(deal)
+def test_an_answer_is_logged_as_a_move_from_the_deals_state_to_itself(deal):
+    reply = they_wrote(deal)
 
-    with model_saying(to="conversing", message="Thanks. Where did she go?"):
+    with model_saying(to="closing", message="Thanks. Where did she go?"):
         (move,) = machine_of(deal).progress(deal.pk)
 
     deal.refresh_from_db()
-    assert (move.from_state, move.to_state) == ("conversing", "conversing")
+    assert (move.from_state, move.to_state) == ("closing", "closing")
     assert move.decided_by == "llm:test:test"
-    assert move.decision == {"to": "conversing", "message": "Thanks. Where did she go?", "outcome": None}
-    assert (deal.state, deal.outcome) == (CONVERSING, "")
+    assert move.decision == turn(reply, to="closing", message="Thanks. Where did she go?")
+    assert (deal.state, deal.outcome) == (CLOSING, "")
 
 
 def test_the_model_ending_with_an_outcome_writes_it_and_sends_nothing(deal):
-    they_wrote(deal, body="We already use something for this, thanks.")
+    reply = they_wrote(deal, body="We already use something for this, thanks.")
 
     with model_saying(to="completed", outcome="has_solution"):
         move = machine_of(deal).fire(deal.pk)
 
     deal.refresh_from_db()
-    assert (move.decided_by, move.from_state, move.to_state) == ("llm:test:test", "conversing", "completed")
-    assert move.decision == {"to": "completed", "message": None, "outcome": "has_solution"}
+    assert (move.decided_by, move.from_state, move.to_state) == ("llm:test:test", "closing", "completed")
+    assert move.decision == turn(reply, to="completed", outcome="has_solution")
     assert (deal.state, deal.outcome) == (COMPLETED, Outcome.HAS_SOLUTION)
     assert len(sent_in(deal)) == 1
     assert not is_suppressed(LEAD)
@@ -144,11 +150,11 @@ def test_ending_without_an_outcome_is_refused(deal):
     machine = machine_of(deal)
     moves_before = len(machine.history(deal.pk))
 
-    with pytest.raises(TransitionError, match="outcome is required when the conversation ends"):
+    with pytest.raises(TransitionError, match="outcome is required when the deal ends"):
         machine.fire(deal.pk, answer={"to": "completed"})
 
     deal.refresh_from_db()
-    assert (deal.state, deal.outcome) == (CONVERSING, "")
+    assert (deal.state, deal.outcome) == (CLOSING, "")
     assert len(machine.history(deal.pk)) == moves_before
 
 
@@ -159,17 +165,24 @@ def test_an_outcome_that_is_not_the_models_to_give_is_refused(deal):
     with pytest.raises(TransitionError, match="outcome"):
         machine_of(deal).fire(deal.pk, answer={"to": "completed", "outcome": "stopped"})
 
-    assert deal.state == CONVERSING
+    assert deal.state == CLOSING
 
 
 # ── A request to stop ──
 
 
-def test_unsubscribed_suppresses_the_address_and_ends_the_leads_other_open_deals(deal, box, lead, tmp_path):
+def test_unsubscribed_is_not_an_outcome_the_model_gives(deal):
+    they_wrote(deal, body="Please don't email me again.")
+
+    with pytest.raises(TransitionError, match="outcome"):
+        machine_of(deal).fire(deal.pk, answer={"to": "completed", "outcome": "unsubscribed"})
+
+
+def test_a_stop_suppresses_the_address_and_ends_the_leads_other_open_deals(deal, box, lead, tmp_path):
     other = DealFactory(lead=lead, sequence=_folder(tmp_path, "relaunch"))
     they_wrote(deal, body="Please don't email me again.")
 
-    with model_saying(to="completed", outcome="unsubscribed"):
+    with model_saying(to="completed", stop=True):
         machine_of(deal).fire(deal.pk)
 
     deal.refresh_from_db()
@@ -184,11 +197,27 @@ def test_unsubscribed_suppresses_the_address_and_ends_the_leads_other_open_deals
 def test_the_deal_that_read_the_request_is_ended_once_by_the_turns_move(deal):
     they_wrote(deal, body="Take me off your list.")
 
-    with model_saying(to="completed", outcome="unsubscribed"):
+    with model_saying(to="completed", stop=True):
         machine_of(deal).fire(deal.pk)
 
     ends = [move for move in machine_of(deal).history(deal.pk) if move.to_state == COMPLETED]
-    assert [(move.decided_by, move.from_state) for move in ends] == [("llm:test:test", "conversing")]
+    assert [(move.decided_by, move.from_state) for move in ends] == [("llm:test:test", "closing")]
+
+
+def test_a_stop_that_leaves_the_deal_open_is_closed_by_its_states_handler(deal):
+    they_wrote(deal, body="Take me off your list.")
+    machine = machine_of(deal)
+
+    with model_saying(to="closing", stop=True):
+        stopped = machine.fire(deal.pk)
+    ended = machine.fire(deal.pk)
+
+    deal.refresh_from_db()
+    assert (stopped.from_state, stopped.to_state) == ("closing", "closing")
+    assert (ended.to_state, ended.decided_by) == ("completed", "code")
+    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNSUBSCRIBED)
+    assert is_suppressed(LEAD)
+    assert len(sent_in(deal)) == 1
 
 
 def test_any_other_ending_leaves_the_leads_other_deals_open(deal, lead, tmp_path):
@@ -221,7 +250,7 @@ def test_a_session_ends_the_conversation_as_the_model_would(deal):
 
 def test_silence_closes_it_unresponsive_after_the_built_in_gap(deal):
     """Five business days from Friday the 13th run out as Friday the 20th begins."""
-    put_in_state(deal, CONVERSING, at=november(13))
+    put_in_state(deal, CLOSING, at=november(13))
     machine = machine_of(deal)
 
     with on(november(19, 23)):
@@ -230,7 +259,7 @@ def test_silence_closes_it_unresponsive_after_the_built_in_gap(deal):
         move = machine.fire(deal.pk)
 
     deal.refresh_from_db()
-    assert (move.from_state, move.to_state, move.decided_by) == ("conversing", "completed", "code")
+    assert (move.from_state, move.to_state, move.decided_by) == ("closing", "completed", "code")
     assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNRESPONSIVE)
     assert not is_suppressed(LEAD)
     assert len(sent_in(deal)) == 1
@@ -240,7 +269,7 @@ def test_a_folders_own_gap_closes_its_conversation(box, lead, tmp_path):
     """Seven business days from Friday the 13th run out as Tuesday the 24th begins."""
     name = _folder(tmp_path, "relaunch", **{"conversation-7d.prompt.j2": "Answer them."})
     deal = in_conversation(box, lead, name)
-    put_in_state(deal, CONVERSING, at=november(13))
+    put_in_state(deal, CLOSING, at=november(13))
     machine = machine_of(deal)
 
     with on(november(23, 23)):
@@ -254,7 +283,7 @@ def test_a_folders_own_gap_closes_its_conversation(box, lead, tmp_path):
 def test_a_folders_prompt_naming_no_gap_closes_after_the_built_in_one(box, lead, tmp_path):
     name = _folder(tmp_path, "relaunch", **{"conversation.prompt.j2": "Answer them."})
     deal = in_conversation(box, lead, name)
-    put_in_state(deal, CONVERSING, at=november(13))
+    put_in_state(deal, CLOSING, at=november(13))
     machine = machine_of(deal)
 
     with on(november(19, 23)):
@@ -272,8 +301,8 @@ def given_to_the_model(deal) -> str:
     given = []
 
     def answer(turn, prompt, entity, schema):
-        given.append(ModelTurn.written_out(entity, prompt))
-        return schema.model_validate({"to": "conversing", "message": "Noted."})
+        given.append(written_out(entity, prompt))
+        return schema.model_validate({"to": "closing", "message": "Noted."})
 
     with model_saying(), patch.object(ModelTurn, "ask", autospec=True, side_effect=answer):
         machine_of(deal).fire(deal.pk)
@@ -313,14 +342,14 @@ def test_a_session_is_briefed_with_what_the_model_would_be_given(deal):
     brief = machine_of(deal).brief(deal.pk)
 
     assert brief.prompt == given_to_the_model(deal)
-    assert [value for value, _ in brief.choices] == ["conversing", "completed"]
+    assert [value for value, _ in brief.choices] == ["closing", "completed"]
     assert "outcome" in brief.schema["properties"]
 
 
 def test_the_answer_records_the_prompt_it_was_written_from(deal):
     they_wrote(deal)
 
-    with model_saying(to="conversing", message="Where did she go?"):
+    with model_saying(to="closing", message="Where did she go?"):
         machine_of(deal).fire(deal.pk)
 
     assert sent_in(deal)[-1].prompt == conversing.prompt_for(deal, sequences.cold())
@@ -331,8 +360,8 @@ def test_a_field_the_folders_prompt_names_and_the_deal_lacks_stops_the_turn(box,
     deal = in_conversation(box, lead, name)
     they_wrote(deal)
 
-    with model_saying(to="conversing", message="Noted."), pytest.raises(SequenceError, match="product"):
+    with model_saying(to="closing", message="Noted."), pytest.raises(SequenceError, match="product"):
         machine_of(deal).fire(deal.pk)
 
-    assert deal.state == CONVERSING
+    assert deal.state == CLOSING
     assert len(sent_in(deal)) == 1
