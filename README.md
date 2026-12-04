@@ -139,7 +139,11 @@ the same either way, and nothing here is state a lost process would strand.
 **Every email is written from the whole history with that person.** Each address the store exchanges
 mail with is a contact, and its timeline is every email to or from it, on any box, in any thread, of
 any sequence or machine: what someone said to one is read by whoever writes to them from another.
-The model is handed it as the
+Each contact also has a fact sheet, short statements about them that their own messages taught
+("team of 40", "budget lands next quarter"). Before the model writes to someone who has written
+since the sheet was last read, two calls bring it up to date: one extracts the facts in the new
+messages, one reconciles them against the sheet, so a contradiction leaves only the newer fact.
+The model is handed the history as the
 conversation itself (Pydantic AI's `message_history`): every email sent as its own turn, every reply
 and how long each silence lasted as theirs, verbatim, and then the prompt for the email at hand. The
 prompts earlier emails were written from are kept in the mail log and never shown again, so an old

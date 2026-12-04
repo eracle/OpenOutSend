@@ -294,6 +294,37 @@ def test_the_model_reads_the_whole_thread_and_the_conversations_prompt(requests)
     assert [value for value, _ in brief.choices] == ["asked", "accepted", "dropped"]
 
 
+def test_the_facts_about_them_are_brought_up_to_date_before_the_model_answers(requests):
+    thread = asked(requests)
+    they_wrote(thread)
+    happened = []
+
+    def model(messages, info):
+        from pydantic_ai.messages import ModelResponse, ToolCallPart
+
+        happened.append("answered")
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"to": "asked", "message": "Thanks."})])
+
+    from pydantic_ai.models.function import FunctionModel
+
+    with patch("openoutsend.core.llm.get_llm_model", return_value=FunctionModel(model)), patch(
+            "openoutsend.emails.facts.bring_up_to_date",
+            side_effect=lambda address: happened.append(f"facts about {address}")):
+        requests.progress(1)
+
+    assert happened == [f"facts about {ASKER}", "answered"]
+
+
+def test_a_session_reading_a_brief_calls_no_model_for_the_facts(requests):
+    thread = asked(requests)
+    they_wrote(thread)
+
+    with patch("openoutsend.emails.facts.bring_up_to_date") as facts:
+        requests.brief(1)
+
+    facts.assert_not_called()
+
+
 def test_a_turn_reads_what_passed_with_them_in_another_machines_thread(requests, box):
     """What they said to a one-off or another sequence is read by the machine answering now."""
     elsewhere = Thread.objects.create(mailbox=box, machine="deal-announcement", entity="9")

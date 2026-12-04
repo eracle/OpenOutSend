@@ -7,6 +7,7 @@ than one template per stage.
 from __future__ import annotations
 
 from datetime import timedelta
+from unittest.mock import patch
 
 import pytest
 from django.utils import timezone
@@ -113,7 +114,7 @@ class TestTheConversation:
             seen.extend(messages)
             return _email_call(info)
 
-        with _the_model(FunctionModel(model)):
+        with _the_model(FunctionModel(model)), patch("openoutsend.core.agents.outreach.bring_up_to_date"):
             write_email_to(deal, "Answer them.")
 
         ours = [message for message in seen if isinstance(message, ModelResponse)]
@@ -127,6 +128,34 @@ def write_email_to(deal, prompt):
     from openoutsend.core.agents.outreach import write_email
 
     return write_email(deal, prompt)
+
+
+    def test_the_facts_are_brought_up_to_date_before_the_email_is_written(self, deal):
+        from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+        happened = []
+
+        def model(messages, info: AgentInfo):
+            happened.append("written")
+            return _email_call(info)
+
+        with _the_model(FunctionModel(model)), patch(
+                "openoutsend.core.agents.outreach.bring_up_to_date",
+                side_effect=lambda address: happened.append(f"facts about {address}")):
+            write_email_to(deal, "Answer them.")
+
+        assert happened == [f"facts about {deal.lead.email}", "written"]
+
+    def test_no_email_is_written_when_the_facts_cannot_be_read(self, deal):
+        from pydantic_ai.models.function import FunctionModel
+
+        def model(messages, info):
+            raise AssertionError("the email was written without the facts")
+
+        with _the_model(FunctionModel(model)), patch(
+                "openoutsend.core.agents.outreach.bring_up_to_date", side_effect=RuntimeError("model down")):
+            with pytest.raises(RuntimeError, match="model down"):
+                write_email_to(deal, "Answer them.")
 
 
 def _email_call(info):

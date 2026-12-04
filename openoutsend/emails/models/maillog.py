@@ -66,6 +66,27 @@ class Contact(models.Model):
         return self.address
 
 
+class Fact(models.Model):
+    """One thing a contact's own messages taught about them: "team of 40", "budget
+    lands next quarter".
+
+    A property of the person, never something we said, asked or offered: the timeline
+    holds that. The rows of one contact are their fact sheet, reconciled each time
+    they write (``emails/facts.py``), which may reword a row or delete it.
+    """
+
+    contact = models.ForeignKey(Contact, on_delete=models.CASCADE, related_name="facts")
+    text = models.CharField(max_length=500)
+    # When the message that taught it, or last reworded it, was sent.
+    learned_at = models.DateTimeField()
+
+    class Meta:
+        indexes = [models.Index(fields=["contact", "learned_at"])]
+
+    def __str__(self):
+        return self.text
+
+
 class Thread(models.Model):
     """One conversation, as mail clients define it: a graph over Message-IDs.
 
@@ -194,6 +215,9 @@ class Message(models.Model):
     # acted on what it means (``emails/project.py``). This is the state that did not
     # exist, and whose absence let loss read as silence.
     processed_at = models.DateTimeField(null=True, blank=True)
+    # A turn of theirs only: when its contact's fact sheet was brought up to date
+    # with it (``emails/facts.py``). NULL = the sheet has not read it yet.
+    facts_read_at = models.DateTimeField(null=True, blank=True)
     owner = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
         related_name="messages",

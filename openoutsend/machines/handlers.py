@@ -281,10 +281,13 @@ class ModelTurn(Decide):
         return f"llm:{model.system}:{model.model_name}"
 
     def ask(self, prompt, entity, schema):
-        """Put *prompt* to the install's model, after the entity's thread as its message history."""
+        """Put *prompt* to the install's model, after everything that passed with the entity
+        as its message history, once the facts about them are up to date with what they wrote."""
         from openoutsend.core.llm import get_llm_model, run_agent_sync
+        from openoutsend.emails.facts import bring_up_to_date
         from openoutsend.machines.machine import running
 
+        bring_up_to_date(running().address(entity))
         run = self.agent.run(prompt, deps=entity, output_type=schema, model=get_llm_model(),
                              message_history=running().conversation(entity) or None,
                              model_settings={"timeout": 60})

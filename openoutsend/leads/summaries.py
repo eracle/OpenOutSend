@@ -4,19 +4,15 @@
 pipe carries: `{"facts": [...]}`, short self-contained sentences a prompt can render as
 bullets. Built lazily on the first touch and cached.
 
-What a *conversation* teaches is not summarised at all: every message is written after
-the whole history with the lead, verbatim (`core/agents/history.py`).
+What a *conversation* teaches is kept apart, per contact rather than per lead, and
+reconciled each time they write (`emails/facts.py`). These facts come from the profile
+and are never rebuilt.
 
 **The extraction is tuned for the reader it has**, which is the one thing the finder's
 version got wrong: it conditioned on campaign target and product docs and asked for
 *durable facts over fleeting commentary* — right for a verdict, backwards for an
 opener, which wants the specific and the recent. That is why the profile extraction
 here takes no campaign context at all and asks for what distinguishes this person.
-
-**mem0's four-event reconciliation protocol is not ported.** ADD/UPDATE/DELETE/NONE
-existed because facts lived in a vector store addressed by id. Here the store is a
-flat JSON list on one row, so returning the merged list *is* the operation, and a
-protocol on top of it would be an id space with nothing to key.
 """
 from __future__ import annotations
 

@@ -31,6 +31,7 @@ from pydantic_ai import Agent
 from openoutsend.core.agents.history import history
 from openoutsend.core.agents.prompt import base_context, render
 from openoutsend.core.llm import get_llm_model, run_agent_sync
+from openoutsend.emails.facts import bring_up_to_date
 
 logger = logging.getLogger(__name__)
 
@@ -52,12 +53,14 @@ class Email(BaseModel):
 
 
 def write_email(deal, prompt: str, *, opener: bool = False) -> Email:
-    """Write the next email to ``deal``'s lead from ``prompt``, after the whole history.
+    """Write the next email to ``deal``'s lead from ``prompt``, after the whole history,
+    once the facts about them are up to date with what they wrote (``emails/facts.py``).
 
     ``opener`` says this email opens a thread, so it must carry a subject of its own;
     the caller knows, because a deal with no thread has not been written to.
     """
     public_id = deal.lead.public_id
+    bring_up_to_date(deal.lead.email)
     agent = Agent(
         get_llm_model(),
         system_prompt=render_frame(deal),
