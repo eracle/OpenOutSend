@@ -121,9 +121,13 @@ send clocks say, and is logged as a turn decided by `agent`. Ending the conversa
 `outsend check`'s requirements for that run** — `OUTSEND_AI_MODEL`/`OUTSEND_LLM_API_KEY` are never
 checked or pinged, since a key that will never be spent is not a reason to stop.
 
-**`outsend file --message ID --lead ID` places a reply the headers could not**: an answer to mail this
-install did not send names nothing the store holds and is read as `unrelated`. Whoever sent that mail
-knows whose answer it is, and filing puts it, with its own thread, into that lead's newest conversation,
+**A reply is placed by the ids it names, and with none the store holds, by who sent it**: it joins the
+thread of the newest email this box sent them, and whoever keeps that thread answers it. A provider
+that replaces the Message-ID of a send and a mail client that drops `References` no longer lose a reply.
+
+**`outsend file --message ID --lead ID` places a reply nothing could**: an answer to mail this install
+did not send, from an address it never wrote to, is read as `unrelated`. Whoever sent that mail knows
+whose answer it is, and filing puts it, with its own thread, into that lead's newest conversation,
 where it is answered. Only `unrelated` mail is filed, and only into a lead that has a thread. It sends
 nothing.
 
@@ -132,7 +136,10 @@ returns when the conversations are open, whether that takes four minutes or span
 firing a bare `outsend send` remains the other way to run it, and the two do not conflict — the pass is
 the same either way, and nothing here is state a lost process would strand.
 
-**Every email is written from the whole history with that person.** The model is handed it as the
+**Every email is written from the whole history with that person.** Each address the store exchanges
+mail with is a contact, and its timeline is every email to or from it, on any box, in any thread, of
+any sequence or machine: what someone said to one is read by whoever writes to them from another.
+The model is handed it as the
 conversation itself (Pydantic AI's `message_history`): every email sent as its own turn, every reply
 and how long each silence lasted as theirs, verbatim, and then the prompt for the email at hand. The
 prompts earlier emails were written from are kept in the mail log and never shown again, so an old
@@ -153,7 +160,7 @@ model writes to anyone unattended.
 
 **A reply never stops a step, and is answered in the conversation.** A sequence's steps are written
 for a list, so each goes on its day whether or not the lead wrote back. Once the last one has gone,
-the model reads the whole thread and answers whoever wrote, a reply that arrived during the steps
+the model reads the whole history and answers whoever wrote, a reply that arrived during the steps
 included, or ends the conversation and says why. **Five working days of silence close it** as
 `unresponsive`, counted from the last turn, and never while a message waits for an answer. Nothing
 nudges between steps: a second touch is a second step file.

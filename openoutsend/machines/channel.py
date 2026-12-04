@@ -1,9 +1,12 @@
-"""The channel a conversation runs over: the threads kept against one entity.
+"""The channel a machine sends and is answered over: the threads kept against one entity.
 
 A thread carries the machine and the entity it belongs to (`Thread.machine`,
 `Thread.entity`), written when the entity's first email opens it, so a reply finds
 whoever is waiting for it. What is incoming is read off the mail log, never stored:
 a thread's newest turn of theirs with no answer of ours after it.
+
+The threads say who answers, not what is read: what a turn is written from is the
+person's whole timeline, across every machine (`emails/contacts.py`).
 """
 from __future__ import annotations
 
@@ -20,18 +23,6 @@ def threads_of(machine: str, entity: str):
     from openoutsend.emails.models import Thread
 
     return Thread.objects.filter(machine=machine, entity=str(entity)).order_by("pk")
-
-
-def turns_of(machine: str, entity: str) -> list[Message]:
-    """Every turn in the entity's threads, in the order it happened."""
-    from openoutsend.emails.models import Message
-    from openoutsend.emails.models.maillog import TURN_KINDS
-
-    return list(
-        Message.objects
-        .filter(thread__in=threads_of(machine, entity), kind__in=TURN_KINDS)
-        .order_by("sent_at", "pk")
-    )
 
 
 def incoming(machine: str, entity: str) -> Message | None:

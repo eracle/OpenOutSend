@@ -6,6 +6,7 @@ the walk classified as it read and advanced a cursor over everything it had *see
 The rules under test are the two that make that impossible — identity is the
 Message-ID, and a message that cannot be fetched is not stepped over.
 """
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 import pytest
@@ -269,12 +270,26 @@ class TestThreadingOnInsert:
         """An id we sent from a different box must not attach a reply to it."""
         box = _box()
         other = maillog.mailbox("o@infra.com")
-        maillog.outbound(other, to="p@corp.com", message_id="root@infra.com")
+        theirs = maillog.outbound(other, to="p@corp.com", message_id="root@infra.com")
         ours = maillog.outbound(box, to="p@corp.com", message_id="ours@infra.com")
 
         _mirror(box, FakeIMAP([message(7, to=SENDER, sender="p@corp.com",
                                        references="<root@infra.com>")]))
 
         row = Message.objects.get(mailbox=box, direction=Direction.INBOUND)
-        assert row.thread.mailbox_id == box.pk
-        assert row.thread_id != ours.thread_id
+        assert row.thread_id != theirs.thread_id
+        assert row.thread_id == ours.thread_id
+
+    def test_mail_naming_nothing_joins_the_newest_thread_we_wrote_to_them_in(self):
+        box = _box()
+        maillog.outbound(box, to="p@corp.com", message_id="first@infra.com",
+                         sent_at=datetime(2026, 3, 1, tzinfo=UTC))
+        newest = maillog.outbound(box, to="p@corp.com", message_id="second@infra.com",
+                                  sent_at=datetime(2026, 3, 9, tzinfo=UTC))
+        maillog.outbound(box, to="someone@else.com", message_id="third@infra.com",
+                         sent_at=datetime(2026, 3, 12, tzinfo=UTC))
+
+        _mirror(box, FakeIMAP([message(7, to=SENDER, sender="P@Corp.com")]))
+
+        row = Message.objects.get(mailbox=box, direction=Direction.INBOUND)
+        assert row.thread_id == newest.thread_id

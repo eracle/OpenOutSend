@@ -1,14 +1,16 @@
 # openoutsend/emails/filing.py
-"""**file** — put a message the headers could not place into a lead's conversation.
+"""**file** — put a message nothing could place into a lead's conversation.
 
-Threading places a reply by the ids it names, and a reply to mail this install did
-not send names nothing it holds: ``classify`` calls it ``unrelated``, and it is
-nobody's turn. Whoever sent that other mail knows whose answer it is; this side
-does not, and is not asked to guess. ``outsend file`` is how it is told.
+Threading places a reply by the ids it names and, with none we hold, by who sent it
+(``threads.assign``). A reply to mail this install did not send, from an address it
+never wrote to, has neither: ``classify`` calls it ``unrelated``, and it is nobody's
+turn. Whoever sent that other mail knows whose answer it is; this side does not,
+and is not asked to guess. ``outsend file`` is how it is told.
 
 Filing moves the message, and whatever its own thread already holds, into the
 thread of the lead's newest deal, then reads it again. In a thread we sent into it
-is a ``human_reply`` by the ordinary rule (``classify._joins_a_thread_we_started``),
+is a ``human_reply`` by the ordinary rule (``classify._joins_a_thread_we_started``)
+and joins the timeline of whoever that thread was written to (``contacts.attach``),
 so the deal's conversation answers it and a later re-classification keeps it there:
 nothing is stored about the filing beyond where the message now sits.
 """
@@ -42,6 +44,8 @@ def file_message(message_id: str, lead_id: str) -> Message:
 
     threads.join(message, thread)
     for moved in thread.messages.filter(direction=Direction.INBOUND, kind=Kind.UNRELATED):
+        # Whose it is follows from the thread it now sits in, so it is read again.
+        moved.contact = None
         classify.classify(moved)
     logger.info("file: %s joined lead %s's conversation (thread %d)",
                 message_id, lead_id, thread.pk)

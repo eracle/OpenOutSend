@@ -318,7 +318,8 @@ def _mint_message_id(from_address: str) -> str:
 
 def _record_send(mailbox, email_message: EmailMessage, body: str, thread, prompt_line,
                  prompt: str, step, sequence: str):
-    """Write the outbound row *before* the transport runs, and thread it.
+    """Write the outbound row *before* the transport runs, thread it, and put it in
+    its recipient's timeline.
 
     Outbound is authoritative in a way inbound never is: we composed the body, so
     ``body_text`` holds what the agent wrote (before the signature, opt-out and
@@ -327,7 +328,7 @@ def _record_send(mailbox, email_message: EmailMessage, body: str, thread, prompt
     later about a message we wrote ourselves.
     """
     from openoutsend.core.operator import get_active_user
-    from openoutsend.emails import parsing, threads
+    from openoutsend.emails import contacts, parsing, threads
     from openoutsend.emails.models import Direction, Kind, Message
 
     now = timezone.now()
@@ -356,6 +357,7 @@ def _record_send(mailbox, email_message: EmailMessage, body: str, thread, prompt
         owner=get_active_user(),
     )
     threads.assign(row)
+    contacts.attach(row)
     return row
 
 

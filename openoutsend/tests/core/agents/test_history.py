@@ -107,19 +107,31 @@ def test_a_bounce_is_not_a_turn(box, deal):
     assert "Delivery failed" not in repr(history(deal.lead, _monday()))
 
 
-def test_it_reads_only_the_threads_of_this_leads_deals(box, deal):
+def test_it_reads_only_what_passed_with_this_lead(box, deal):
     other = DealFactory(lead=LeadFactory(lead_id="other", email="someone@else.com"),
                         thread=Thread.objects.create(mailbox=box))
     maillog.outbound(box, thread=deal.thread, body="Theirs.", sent_at=_monday())
-    maillog.outbound(box, thread=other.thread, body="Somebody else's.", sent_at=_monday())
-    maillog.outbound(box, thread=Thread.objects.create(mailbox=box), body="Nobody's.",
+    maillog.outbound(box, thread=other.thread, to="someone@else.com", body="Somebody else's.",
                      sent_at=_monday())
 
     text = repr(history(deal.lead, _monday()))
 
     assert "Theirs." in text
     assert "Somebody else's." not in text
-    assert "Nobody's." not in text
+
+
+def test_it_reads_what_they_said_in_a_thread_no_deal_of_theirs_holds(box, deal):
+    """A one-off, an answer written by hand, another machine: one timeline all the same."""
+    maillog.outbound(box, thread=deal.thread, body="Hello.", sent_at=_monday())
+    elsewhere = Thread.objects.create(mailbox=box, machine="customers", entity="7")
+    maillog.outbound(box, thread=elsewhere, body="Your ten leads.", sent_at=_monday() + timedelta(days=1))
+    maillog.inbound(box, thread=elsewhere, body="Not now, try in March.",
+                    sent_at=_monday() + timedelta(days=2))
+
+    said = _said(history(deal.lead, _monday() + timedelta(days=2)))
+
+    assert said[-1] == ("them", ["[2026-03-18]\nNot now, try in March."])
+    assert "Your ten leads." in repr(said)
 
 
 def test_the_transcript_says_the_same_as_text_and_no_prompt_either(box, deal):

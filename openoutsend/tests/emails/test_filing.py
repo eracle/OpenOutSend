@@ -9,20 +9,23 @@ from unittest.mock import patch
 
 import pytest
 
+from openoutsend.emails import contacts, parsing
 from openoutsend.emails.classify import classify, classify_pending
 from openoutsend.emails.filing import file_message
 from openoutsend.emails.models import Kind, Message, Thread
-from openoutsend.emails.sync import mirror
+from openoutsend.emails.sync import record
 from openoutsend.errors import OutsendError
 from openoutsend.leads.lifecycle import machine_of
 from openoutsend.leads.states import CONVERSING, awaiting, machine_name
 from openoutsend.planner import conversations_waiting
 from openoutsend.tests.emails import maillog
-from openoutsend.tests.emails.fake_imap import FakeIMAP, auto_reply, message
+from openoutsend.tests.emails.fake_imap import auto_reply, message
 from openoutsend.tests.factories import DealFactory, LeadFactory, sequence_folder
 
 SENDER = "s@infra.com"
 CUSTOMER = "p@corp.com"
+# The address the customer answers from, which this install never wrote to.
+ELSEWHERE = "p@home.com"
 
 
 def _box():
@@ -51,8 +54,10 @@ def sample_to_order(tmp_path):
 
 
 def _received(box, *rows) -> Message:
-    with patch("openoutsend.emails.sync._connect", return_value=FakeIMAP(list(rows))):
-        mirror(box)
+    """Store *rows* as a resend box does, which keeps whatever reaches it, and read them."""
+    for _, raw in rows:
+        msg = parsing.parse(raw)
+        record(box, msg, parsing.message_id_of(msg, raw), raw, folder="resend")
     classify_pending()
     return Message.objects.filter(direction="in").order_by("-pk").first()
 
@@ -62,7 +67,7 @@ class TestFiling:
     def test_an_answer_to_mail_we_did_not_send_joins_the_conversation(self):
         box = _box()
         deal = _deal(box)
-        row = _received(box, message(7, to=SENDER, sender=CUSTOMER,
+        row = _received(box, message(7, to=SENDER, sender=ELSEWHERE,
                                      in_reply_to="<sample@resend.dev>"))
         assert row.kind == Kind.UNRELATED
 
@@ -71,10 +76,20 @@ class TestFiling:
         assert filed.kind == Kind.HUMAN_REPLY
         assert filed.thread_id == deal.thread_id
 
+    def test_it_joins_the_timeline_of_whoever_the_thread_was_written_to(self):
+        box = _box()
+        _deal(box)
+        _received(box, message(7, to=SENDER, sender=ELSEWHERE))
+        assert contacts.timeline(ELSEWHERE) == []
+
+        filed = file_message("m7@corp.com", "sample-7")
+
+        assert contacts.timeline(CUSTOMER)[-1] == filed
+
     def test_the_deals_conversation_sees_it_waiting_for_an_answer(self):
         box = _box()
         deal = _deal(box)
-        _received(box, message(7, to=SENDER, sender=CUSTOMER,
+        _received(box, message(7, to=SENDER, sender=ELSEWHERE,
                                in_reply_to="<sample@resend.dev>"))
         assert machine_of(deal).incoming(deal) is None
 
@@ -87,7 +102,7 @@ class TestFiling:
         """Filing never moves the deal: its steps go on, and the message is there after them."""
         box = _box()
         deal = _deal(box, state=awaiting(0))
-        _received(box, message(7, to=SENDER, sender=CUSTOMER))
+        _received(box, message(7, to=SENDER, sender=ELSEWHERE))
 
         filed = file_message("m7@corp.com", "sample-7")
 
@@ -98,9 +113,9 @@ class TestFiling:
     def test_its_own_thread_moves_with_it(self):
         box = _box()
         deal = _deal(box)
-        _received(box, message(7, to=SENDER, sender=CUSTOMER,
+        _received(box, message(7, to=SENDER, sender=ELSEWHERE,
                                in_reply_to="<sample@resend.dev>"),
-                  message(8, to=SENDER, sender=CUSTOMER, in_reply_to="<m7@corp.com>"))
+                  message(8, to=SENDER, sender=ELSEWHERE, in_reply_to="<m7@corp.com>"))
 
         file_message("m8@corp.com", "sample-7")
 
@@ -112,7 +127,7 @@ class TestFiling:
         box = _box()
         older = _deal(box, created_at=datetime(2026, 3, 1, tzinfo=UTC))
         newer = _deal(box, lead=older.lead, sequence=sample_to_order)
-        _received(box, message(7, to=SENDER, sender=CUSTOMER))
+        _received(box, message(7, to=SENDER, sender=ELSEWHERE))
 
         assert file_message("m7@corp.com", "sample-7").thread_id == newer.thread_id
         assert conversations_waiting() == [newer]
@@ -120,7 +135,7 @@ class TestFiling:
     def test_a_re_reading_keeps_it_in_place(self):
         box = _box()
         deal = _deal(box)
-        _received(box, message(7, to=SENDER, sender=CUSTOMER))
+        _received(box, message(7, to=SENDER, sender=ELSEWHERE))
         filed = file_message("m7@corp.com", "sample-7")
 
         classify(filed)
@@ -131,7 +146,7 @@ class TestFiling:
     def test_the_answer_goes_in_reply_to_their_message(self, operator):
         box = _box()
         deal = _deal(box)
-        _received(box, message(7, to=SENDER, sender=CUSTOMER))
+        _received(box, message(7, to=SENDER, sender=ELSEWHERE))
         file_message("m7@corp.com", "sample-7")
 
         with patch("openoutsend.emails.sender.send_email") as send:
@@ -141,7 +156,7 @@ class TestFiling:
             )
 
         assert (move.from_state, move.to_state) == (CONVERSING, CONVERSING)
-        assert send.call_args.args[1:] == (CUSTOMER, "Re: Hi", "Thanks — here is your order link.")
+        assert send.call_args.args[1:] == (ELSEWHERE, "Re: Hi", "Thanks — here is your order link.")
         assert send.call_args.kwargs["in_reply_to"] == "<m7@corp.com>"
 
 
@@ -150,7 +165,7 @@ class TestRefusals:
     def test_an_auto_reply_is_not_filed(self):
         box = _box()
         _deal(box)
-        _received(box, auto_reply(7, to=SENDER, sender=CUSTOMER,
+        _received(box, auto_reply(7, to=SENDER, sender=ELSEWHERE,
                                   original="<sample@resend.dev>"))
 
         with pytest.raises(OutsendError, match="auto_reply"):
@@ -159,7 +174,7 @@ class TestRefusals:
     def test_an_opt_out_is_not_filed(self):
         box = _box()
         _deal(box)
-        _received(box, message(7, to="s+unsub@infra.com", sender=CUSTOMER))
+        _received(box, message(7, to="s+unsub@infra.com", sender=ELSEWHERE))
 
         with pytest.raises(OutsendError, match="opt_out"):
             file_message("m7@corp.com", "sample-7")
@@ -167,7 +182,7 @@ class TestRefusals:
     def test_a_reply_already_in_a_conversation_is_not_filed_again(self):
         box = _box()
         _deal(box)
-        _received(box, message(7, to=SENDER, sender=CUSTOMER))
+        _received(box, message(7, to=SENDER, sender=ELSEWHERE))
         file_message("m7@corp.com", "sample-7")
 
         with pytest.raises(OutsendError, match="human_reply"):
@@ -177,7 +192,7 @@ class TestRefusals:
         box = _box()
         _deal(box, lead=LeadFactory(lead_id="other", email="o@corp.com"))
         DealFactory(lead=LeadFactory(lead_id="sample-7", email=CUSTOMER))
-        _received(box, message(7, to=SENDER, sender=CUSTOMER))
+        _received(box, message(7, to=SENDER, sender=ELSEWHERE))
 
         with pytest.raises(OutsendError, match="no conversation"):
             file_message("m7@corp.com", "sample-7")

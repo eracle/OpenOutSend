@@ -46,7 +46,7 @@ def outbound(box, *, thread=None, to="lead@acme.com", message_id=None,
     """
     now = sent_at or timezone.now()
     thread = thread or Thread.objects.create(mailbox=box)
-    return Message.objects.create(
+    return _in_its_timeline(Message.objects.create(
         mailbox=box,
         thread=thread,
         direction=Direction.OUTBOUND,
@@ -61,7 +61,7 @@ def outbound(box, *, thread=None, to="lead@acme.com", message_id=None,
         kind=Kind.OUTBOUND,
         classified_at=now,
         processed_at=now,
-    )
+    ))
 
 
 def inbound(box, *, thread=None, sender="lead@acme.com", message_id=None,
@@ -69,7 +69,7 @@ def inbound(box, *, thread=None, sender="lead@acme.com", message_id=None,
             in_reply_to="", references=None, processed=True) -> Message:
     """One received message, already classified — the state after a mail pass."""
     now = sent_at or timezone.now()
-    return Message.objects.create(
+    return _in_its_timeline(Message.objects.create(
         mailbox=box,
         thread=thread,
         direction=Direction.INBOUND,
@@ -84,7 +84,15 @@ def inbound(box, *, thread=None, sender="lead@acme.com", message_id=None,
         kind=kind,
         classified_at=now,
         processed_at=now if processed else None,
-    )
+    ))
+
+
+def _in_its_timeline(message: Message) -> Message:
+    """*message*, tied to its contact as a send or a classification ties it."""
+    from openoutsend.emails import contacts
+
+    contacts.attach(message)
+    return message
 
 
 def accepted(message) -> DeliveryEvent:

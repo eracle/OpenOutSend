@@ -294,6 +294,50 @@ def test_the_model_reads_the_whole_thread_and_the_conversations_prompt(requests)
     assert [value for value, _ in brief.choices] == ["asked", "accepted", "dropped"]
 
 
+def test_a_turn_reads_what_passed_with_them_in_another_machines_thread(requests, box):
+    """What they said to a one-off or another sequence is read by the machine answering now."""
+    elsewhere = Thread.objects.create(mailbox=box, machine="deal-announcement", entity="9")
+    maillog.outbound(box, thread=elsewhere, to=ASKER, body="We now ship to Spain.",
+                     sent_at=timezone.now() - timedelta(days=30))
+    they_wrote(elsewhere, body="Not now, try in March.", sent_at=timezone.now() - timedelta(days=29))
+    thread = asked(requests)
+    they_wrote(thread, body="Italy, mostly.")
+
+    brief = requests.brief(1)
+
+    assert brief.prompt.index("Not now, try in March.") < brief.prompt.index("Italy, mostly.")
+    assert "We now ship to Spain." in brief.prompt
+
+
+def test_a_reply_naming_no_id_we_hold_reaches_the_machine_waiting_on_them(requests, box):
+    """The provider put its own Message-ID on our send, and their client kept only that."""
+    from openoutsend.emails import parsing
+    from openoutsend.emails.classify import classify
+    from openoutsend.emails.sync import record
+    from openoutsend.tests.emails.fake_imap import message
+
+    asked(requests)
+    _, raw = message(7, to=box.from_address, sender=ASKER, body="Italy, mostly.",
+                     in_reply_to="<0100019a-ses@email.amazonses.com>")
+    parsed = parsing.parse(raw)
+    reply = record(box, parsed, parsing.message_id_of(parsed, raw), raw, folder="resend")
+    classify(reply)
+    # The fixture's `Date` header is older than the question it answers.
+    Message.objects.filter(pk=reply.pk).update(sent_at=timezone.now())
+
+    assert requests.incoming(requests.load("1")) == reply
+
+
+def test_a_message_in_another_machines_thread_is_not_this_ones_to_answer(requests, box):
+    thread = asked(requests)
+    elsewhere = Thread.objects.create(mailbox=box, machine="deal-announcement", entity="9")
+    maillog.outbound(box, thread=elsewhere, to=ASKER, body="We now ship to Spain.")
+    they_wrote(elsewhere, body="Good to know.")
+
+    assert requests.incoming(requests.load("1")) is None
+    assert thread.messages.count() == 1
+
+
 def test_the_model_leaves_by_one_of_the_states_edges_and_sends_nothing(requests):
     thread = asked(requests)
     they_wrote(thread)

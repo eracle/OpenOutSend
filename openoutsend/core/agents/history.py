@@ -19,14 +19,15 @@ again: an old step's instructions (its language, its offer, a price that was nex
 sit beside today's and disagree with them. The model learns where things stand from what
 was said.
 
-**Verbatim and uncapped.** Threads here run to a handful of emails, so the record itself
-fits.
+**The whole timeline, verbatim and uncapped.** Every turn with the person, in any thread,
+of any machine or sequence (``emails/contacts.timeline``), so what they said in one is
+read by whoever writes to them from another.
 
 **Silence is part of it.** Between two of our sends with nothing from them, and after
 our last one, the history says how long it has been, so the model knows it is writing
 into silence rather than inferring it from timestamps.
 
-**Turns only** (``Thread.turns``): a bounce or an out-of-office is a fact about the
+**Turns only** (``TURN_KINDS``): a bounce or an out-of-office is a fact about the
 thread, not something anybody said, so it never reaches the model to be answered.
 
 ``transcript`` is the same history as text, for a session that decides in the model's
@@ -50,8 +51,9 @@ def history(lead, now) -> list[ModelMessage]:
     Empty when nothing has: a first email is written from its prompt alone.
     """
     from openoutsend.core.sending_window import lead_timezone
+    from openoutsend.emails.contacts import timeline
 
-    return messages(_turns_with(lead), now, lead_timezone(lead))
+    return messages(timeline(lead.email), now, lead_timezone(lead))
 
 
 def messages(turns: list, now, zone=None) -> list[ModelMessage]:
@@ -91,18 +93,6 @@ def _lines(turns: list, now, zone) -> list[tuple[str, str, str | None]]:
                 gap = _silence(turn.sent_at, following.sent_at if following else now, zone)
                 lines.append((THEM, gap, None))
     return lines
-
-
-def _turns_with(lead) -> list:
-    """Every turn in every thread of every deal *lead* is in, in the order it happened."""
-    from openoutsend.emails.models import Message, Thread
-    from openoutsend.emails.models.maillog import TURN_KINDS
-
-    return list(
-        Message.objects
-        .filter(thread__in=Thread.objects.filter(deals__lead=lead), kind__in=TURN_KINDS)
-        .order_by("sent_at", "pk")
-    )
 
 
 def _line_of(turn) -> tuple[str, str, str]:

@@ -48,6 +48,24 @@ class Kind(models.TextChoices):
 TURN_KINDS = (Kind.HUMAN_REPLY, Kind.OUTBOUND)
 
 
+class Contact(models.Model):
+    """One person this store exchanges mail with, keyed by their address.
+
+    The unit of a conversation. Every email to or from the address, on any box, in any
+    thread, of any machine, points here, and read oldest first they are the person's
+    timeline (``emails/contacts.py``): what every agent that writes to them reads.
+    Threads stay what a mail client needs to place a message; they no longer decide
+    what an agent sees.
+    """
+
+    # Bare and lowercased (``contacts.normalize``).
+    address = models.CharField(max_length=320, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return self.address
+
+
 class Thread(models.Model):
     """One conversation, as mail clients define it: a graph over Message-IDs.
 
@@ -105,6 +123,12 @@ class Message(models.Model):
     )
     thread = models.ForeignKey(
         Thread, null=True, blank=True, on_delete=models.SET_NULL, related_name="messages",
+    )
+    # Whose timeline this message is in (``emails/contacts.attach``): whoever its thread
+    # was written to, else its recipient on a send and its sender on received mail.
+    # Empty on a non-delivery report and on mail from the box itself.
+    contact = models.ForeignKey(
+        Contact, null=True, blank=True, on_delete=models.SET_NULL, related_name="messages",
     )
     direction = models.CharField(max_length=3, choices=Direction.choices)
     # Ours is minted at send time (``sender._mint_message_id``); theirs arrives in
@@ -187,6 +211,7 @@ class Message(models.Model):
             models.Index(fields=["processed_at"]),
             # The conversation read, and the send ledger.
             models.Index(fields=["thread", "sent_at"]),
+            models.Index(fields=["contact", "sent_at"]),
             models.Index(fields=["mailbox", "direction", "sent_at"]),
         ]
 

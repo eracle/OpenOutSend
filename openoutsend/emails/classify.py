@@ -2,7 +2,7 @@
 """**classify** — decide what a stored message is. Pure, no network.
 
 Reads the bytes ``sync`` kept and our own tables, and writes ``kind``, the derived
-``body_text`` and the thread. Nothing else. That is what makes it re-runnable:
+``body_text``, the thread and whose timeline the message is in. Nothing else. That is what makes it re-runnable:
 improve a rule, call ``classify`` by hand over the stored messages, and
 **history is repaired, not only future mail**.
 
@@ -25,7 +25,7 @@ import re
 
 from django.utils import timezone
 
-from openoutsend.emails import parsing, threads
+from openoutsend.emails import contacts, parsing, threads
 from openoutsend.emails.models import Direction, Kind, Message
 
 logger = logging.getLogger(__name__)
@@ -91,6 +91,7 @@ def classify(message: Message) -> str:
 
     if msg is not None:
         threads.assign(message)
+    contacts.attach(message)
     return kind
 
 

@@ -307,11 +307,12 @@ class ModelTurn(Decide):
 
     @staticmethod
     def written_out(entity, prompt: str) -> str:
-        """*prompt* after the entity's thread as text: what a session reads in the model's place."""
+        """*prompt* after everything that passed with the entity, as text: what a session
+        reads in the model's place."""
         from openoutsend.machines.machine import running
 
-        thread = running().transcript(entity) or "Nothing has been sent to them through this thread yet."
-        return f"## Everything so far\n\n{thread}\n\n{prompt}"
+        so_far = running().transcript(entity) or "Nothing has passed with them yet."
+        return f"## Everything so far\n\n{so_far}\n\n{prompt}"
 
     def _offered(self, targets: tuple) -> tuple:
         return (self.state,) if self.follow_up else targets

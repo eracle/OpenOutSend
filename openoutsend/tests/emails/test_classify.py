@@ -10,9 +10,10 @@ from unittest.mock import patch
 
 import pytest
 
+from openoutsend.emails import parsing
 from openoutsend.emails.classify import classify, classify_pending
 from openoutsend.emails.models import Kind, Message
-from openoutsend.emails.sync import mirror
+from openoutsend.emails.sync import mirror, record
 from openoutsend.tests.emails import maillog
 from openoutsend.tests.emails.fake_imap import FakeIMAP, auto_reply, bounce, message
 
@@ -64,14 +65,27 @@ class TestKinds:
         assert _kind_of(box, message(7, to="s+unsub@infra.com",
                                      sender="p@corp.com")) == Kind.OPT_OUT
 
-    def test_mail_outside_any_thread_we_started_is_unrelated(self):
-        """Stored (we wrote to them once) but not a turn in any conversation."""
+    def test_mail_naming_no_id_we_hold_is_a_reply_from_someone_we_wrote_to(self):
+        """A provider put its own Message-ID on our send and their client kept only
+        that one: the reply names nothing we hold, and is theirs all the same."""
+        box = _box()
+        ours = maillog.outbound(box, to="p@corp.com", message_id="root@infra.com")
+
+        fresh = message(7, to=SENDER, sender="p@corp.com", message_id="<brand-new@corp.com>",
+                        in_reply_to="<0100019a-ses@email.amazonses.com>")
+        assert _kind_of(box, fresh) == Kind.HUMAN_REPLY
+        assert Message.objects.get(message_id="brand-new@corp.com").thread_id == ours.thread_id
+
+    def test_mail_from_someone_we_never_wrote_to_is_unrelated(self):
+        """A resend box keeps whatever reaches it; a stranger's mail is nobody's turn."""
         box = _box()
         maillog.outbound(box, to="p@corp.com", message_id="root@infra.com")
+        _, raw = message(7, to=SENDER, sender="stranger@else.com")
+        msg = parsing.parse(raw)
+        row = record(box, msg, parsing.message_id_of(msg, raw), raw, folder="resend")
 
-        fresh = message(7, to=SENDER, sender="p@corp.com",
-                        message_id="<brand-new@corp.com>", subject="Unrelated ask")
-        assert _kind_of(box, fresh) == Kind.UNRELATED
+        assert classify(row) == Kind.UNRELATED
+        assert row.thread.messages.count() == 1
 
     def test_our_own_message_arriving_back_is_not_a_reply(self):
         box = _box()

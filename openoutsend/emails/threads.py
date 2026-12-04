@@ -4,7 +4,8 @@
 A conversation is a graph, not a root pointer. Each message names the ids it is
 answering; a message inherits the thread of anything it names, and when it names
 two threads at once — the halves of a chain that arrived out of order — those
-threads are merged into one.
+threads are merged into one. Received mail that names no id we hold goes by who
+sent it: into the thread of our newest send to them (``_newest_thread_with_sender``).
 
 The rule this replaces matched the **root** only (``Deal.email_message_id``, the
 opener's Message-ID). That works while the client on the other end sends
@@ -37,7 +38,7 @@ def assign(message: Message) -> Thread:
         threads.append(message.thread_id)
 
     if not threads:
-        thread = Thread.objects.create(mailbox=message.mailbox)
+        thread = _newest_thread_with_sender(message) or Thread.objects.create(mailbox=message.mailbox)
     else:
         # Oldest wins, so a merge never renames the thread a deal already points at.
         keeper, *rest = sorted(set(threads))
@@ -55,9 +56,9 @@ def assign(message: Message) -> Thread:
 def join(message: Message, thread: Thread) -> None:
     """Put *message*, and whatever its own thread holds, into *thread*.
 
-    For a message placed by who it is from rather than what it names
-    (``emails/filing.py``): the thread its headers gave it is the same
-    conversation seen from a client that named nothing we hold, so it moves whole.
+    For a message a person places (``emails/filing.py``): the thread its headers
+    gave it is the same conversation seen from a client that named nothing we hold,
+    so it moves whole.
     """
     if message.thread_id == thread.pk:
         return
@@ -102,6 +103,31 @@ def _relatives(message: Message):
         .filter(lookup)
         .exclude(pk=message.pk)
     )
+
+
+def _newest_thread_with_sender(message: Message) -> Thread | None:
+    """The thread of our newest send from this box to whoever sent *message*, or None.
+
+    Where received mail goes when it names no id we hold. A provider can replace the
+    Message-ID we minted with its own, which we never see, and a client that then
+    drops our ``References`` answers with nothing to match. The sender is still
+    someone we wrote to, so their mail joins the conversation we last had with them
+    and whoever keeps that thread answers it. Mail from someone this box never wrote
+    to, a daemon included, finds nothing here and opens a thread of its own.
+    """
+    from openoutsend.emails.models import Direction
+
+    if message.direction != Direction.INBOUND or not message.from_address:
+        return None
+    ours = (
+        Message.objects
+        .filter(mailbox_id=message.mailbox_id, direction=Direction.OUTBOUND,
+                contact__address=message.from_address, thread__isnull=False)
+        .select_related("thread")
+        .order_by("-sent_at", "-pk")
+        .first()
+    )
+    return ours.thread if ours else None
 
 
 def _threads_of(messages) -> list[int]:

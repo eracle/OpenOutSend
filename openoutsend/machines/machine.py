@@ -144,16 +144,18 @@ class MailMachine(Machine):
         return channel.incoming(self.name, self.key(entity))
 
     def conversation(self, entity) -> list:
-        """Every turn in *entity*'s threads, as the model's message history."""
+        """Every turn with *entity*'s address, in any machine, as the model's message history."""
         from openoutsend.core.agents.history import messages
+        from openoutsend.emails.contacts import timeline
 
-        return messages(channel.turns_of(self.name, self.key(entity)), now())
+        return messages(timeline(self.address(entity)), now())
 
     def transcript(self, entity) -> str:
-        """Every turn in *entity*'s threads as text, for a session reading a brief."""
+        """Every turn with *entity*'s address, in any machine, as text, for a session reading a brief."""
         from openoutsend.core.agents.history import transcript
+        from openoutsend.emails.contacts import timeline
 
-        return transcript(channel.turns_of(self.name, self.key(entity)), now())
+        return transcript(timeline(self.address(entity)), now())
 
     def send(self, entity, subject: str, body: str, *, mailbox, prompt: str = ""):
         """Open a thread kept against *entity* with one email from *mailbox*; returns its row.

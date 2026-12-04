@@ -9,6 +9,7 @@ rows that never move.
 """
 from openoutsend.emails.models.mailbox import Mailbox, MailboxManager, Transport, has_mailbox
 from openoutsend.emails.models.maillog import (
+    Contact,
     DeliveryEvent,
     Direction,
     FolderCoverage,
@@ -18,6 +19,7 @@ from openoutsend.emails.models.maillog import (
 )
 
 __all__ = [
+    "Contact",
     "DeliveryEvent",
     "Direction",
     "FolderCoverage",
