@@ -7,7 +7,7 @@ receiving server said about a send. The log is the record; ``kind`` and the
 conversation projected from it are the interpretation, and they are derived from
 rows that never move.
 """
-from openoutsend.emails.models.mailbox import Mailbox, MailboxManager, Transport, has_mailbox
+from openoutsend.emails.models.mailbox import Mailbox, MailboxQuerySet, Transport, has_mailbox
 from openoutsend.emails.models.maillog import (
     Contact,
     DeliveryEvent,
@@ -27,7 +27,7 @@ __all__ = [
     "FolderCoverage",
     "Kind",
     "Mailbox",
-    "MailboxManager",
+    "MailboxQuerySet",
     "Message",
     "Thread",
     "Transport",

@@ -369,6 +369,7 @@ The environment is the operator seam — the only way in a timer has:
 | `OUTSEND_CONVERSATIONS` | `on` has the model answer whoever writes back, in whatever state their deal rests, and keeps a deal open for a quiet period after its last step; off by default, and a sequence then ends with its last step and a reply waits for a person |
 | `OUTSEND_HOME` / `OUTSEND_DB` | where the store lives |
 | `OUTSEND_DATABASE_URL` | `postgres://user:pass@host:5432/name` puts the store in Postgres instead of the SQLite file; install `openoutsend[postgres]` |
+| `OUTSEND_ENCRYPTION_KEY` | the Fernet key a box's password or API key is stored encrypted with (`python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`); unset, it is `encryption.key` in `OUTSEND_HOME`, made on first use. Set it wherever the state dir does not outlive the process; a lost key means entering each box's password again |
 
 **These are read on every run, and none of them is remembered.** Remembering what
 somebody typed is a convenience for somebody who types; this program is an agent's, and

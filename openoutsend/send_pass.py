@@ -82,13 +82,15 @@ class PassResult:
 
 
 def run_send_pass(prompt_line_name: str | None = None, narrate: bool = True,
-                  agent_draft: AgentDraft = OFF, sequence: str | None = None) -> PassResult:
+                  agent_draft: AgentDraft = OFF, sequence: str | None = None,
+                  boxes=None) -> PassResult:
     """Read, move, send — once — and report. Never raises for a failed send.
 
     The pass moves and sends every sequence in the install, cold among them, in one
-    queue. ``sequence`` (a ``core/sequences.key``) narrows that to one. Reading the mail
-    and holding the conversations are never narrowed: they are the install's, whichever
-    sequence the thread began in.
+    queue. ``sequence`` (a ``core/sequences.key``) narrows that to one, and ``boxes`` (a
+    ``Mailbox`` queryset) holds its due steps to those boxes (``planner.py``). Reading
+    the mail and holding the conversations are never narrowed: they are the install's,
+    whichever sequence the thread began in, and an answer goes from its thread's box.
 
     ``prompt_line_name`` pins every prompt step in this pass to one move
     (``core/prompt_lines.py``); left unset, each draws its own at random, which is what
@@ -118,8 +120,8 @@ def run_send_pass(prompt_line_name: str | None = None, narrate: bool = True,
         _run_out_waits(result, sequence)
     reached = _converse(result, agent_draft)
     with replies_held():
-        _send_due(result, sequence, reached, prompt_line_name, agent_draft)
-    result.holding = _what_is_holding(sequence)
+        _send_due(result, sequence, reached, prompt_line_name, agent_draft, boxes)
+    result.holding = _what_is_holding(sequence, boxes)
     if narrate:
         logger.info("%s", result.holding)
     return result
@@ -293,8 +295,9 @@ def _reply_payload(deal) -> dict:
 
 
 def _send_due(result: PassResult, sequence: str | None, reached: set,
-              prompt_line_name: str | None = None, agent_draft: AgentDraft = OFF) -> None:
-    """Send every due step the guards allow now.
+              prompt_line_name: str | None = None, agent_draft: AgentDraft = OFF,
+              boxes=None) -> None:
+    """Send every due step the guards allow now, from *boxes* (every box when ``None``).
 
     One queue, longest due first, in the planner's order (``planner.sends_due``). Its
     bound is the guards themselves: a send rewrites its box's spacing clock, so a box
@@ -328,7 +331,7 @@ def _send_due(result: PassResult, sequence: str | None, reached: set,
 
     machine_of = machines()
     for deal, box in sends_due(sequence=sequence, agent_drafted=agent_draft.active,
-                               reached=reached):
+                               reached=reached, boxes=boxes):
         plan = Plan(box, prompt_line=choose(prompt_line_name))
         try:
             _send(result, machine_of(deal), deal, plan)
@@ -343,7 +346,7 @@ def _send_due(result: PassResult, sequence: str | None, reached: set,
             return
 
     if agent_draft.active:
-        _send_agent_draft(result, agent_draft, sequence, reached)
+        _send_agent_draft(result, agent_draft, sequence, reached, boxes)
 
 
 def _send(result: PassResult, machine, deal, plan) -> None:
@@ -366,7 +369,7 @@ def _address_ended(exc: Exception, deal) -> bool:
 
 
 def _send_agent_draft(result: PassResult, agent_draft: AgentDraft, sequence: str | None,
-                      reached: set) -> None:
+                      reached: set, boxes=None) -> None:
     """Send the one prompt step already handed to the calling agent, or hand one back.
 
     Mirrors OpenOutFind's ``_resume_agent_qualification``: the pending deal does not go
@@ -407,7 +410,7 @@ def _send_agent_draft(result: PassResult, agent_draft: AgentDraft, sequence: str
         raise DraftPending(f"{deal.lead.public_id} is still waiting on {deal.due_step.path.name}",
                            payload=_draft_payload(deal))
 
-    if _send_answer(result, pending, deal, reached):
+    if _send_answer(result, pending, deal, reached, boxes):
         pending.delete()
 
 
@@ -443,13 +446,13 @@ def _store_answer(pending, agent_draft: AgentDraft, deal) -> None:
     pending.save(update_fields=["subject", "body"])
 
 
-def _send_answer(result: PassResult, pending, deal, reached: set) -> bool:
-    """Send the kept answer if its box is free. True once it is sent; a failed send keeps
-    it for the next pass, as a failed `AI_MODEL` send is retried."""
+def _send_answer(result: PassResult, pending, deal, reached: set, boxes=None) -> bool:
+    """Send the kept answer if its box, among *boxes*, is free. True once it is sent; a
+    failed send keeps it for the next pass, as a failed `AI_MODEL` send is retried."""
     from openoutsend.emails.steps.send import Plan
     from openoutsend.planner import free_box, machines
 
-    box = free_box(deal)
+    box = free_box(deal, boxes)
     if box is None or deal.lead_id in reached:
         # Answered, but no box is free right now, or this lead was already written
         # to this pass — the same "nothing to do this pass" every other step reports
@@ -530,7 +533,7 @@ def _fire(machine, deal, *, plan=None, answer=None):
         raise
 
 
-def _what_is_holding(sequence: str | None) -> str:
+def _what_is_holding(sequence: str | None, boxes=None) -> str:
     """One line of counts, and the gate holding them, said as its consequence.
 
     *"No mailbox connected, so nothing can be sent"* tells the operator why a pass did
@@ -538,16 +541,16 @@ def _what_is_holding(sequence: str | None) -> str:
     does nothing looks exactly like a pass with nothing to do.
     """
     from openoutsend.core.sending_window import lead_timezone, within_sending_window
-    from openoutsend.emails.models import Mailbox
-    from openoutsend.planner import conversations_waiting, waiting_to_open
+    from openoutsend.planner import conversations_waiting, pool_of, waiting_to_open
 
     pool = waiting_to_open(sequence)
     counts = (f"{pool.count()} waiting to be emailed · "
               f"{len(conversations_waiting())} reply(ies) to answer")
 
-    if not Mailbox.objects.exists():
+    mailboxes = pool_of(boxes)
+    if not mailboxes.exists():
         return f"{counts} · no mailbox connected, so nothing can be sent — run `outsend check`"
-    headroom = Mailbox.objects.remaining_today(sequence)
+    headroom = mailboxes.remaining_today(sequence)
     if not headroom:
         return f"{counts} · no send headroom left today, so no first emails"
     zones = {lead_timezone(deal.lead) for deal in pool} or {None}

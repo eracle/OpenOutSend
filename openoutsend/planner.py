@@ -24,6 +24,11 @@ which is what lets a pass be interrupted anywhere and simply asked again.
   each sequence spends its own (``Mailbox.sent_today``), and an old backlog in one
   cannot starve another. Spacing and window stay the box's.
 - **A deal's first send picks the freest box; every later one stays on the thread's.**
+- **A pass may be held to some boxes** (``boxes``, a ``Mailbox`` queryset): a host with
+  boxes for different work, such as a campaign's own mailboxes beside a transactional
+  one, sends each kind of mail from its own. A first send picks among them, and a later
+  step whose thread lives on another box waits for a pass allowed that box. ``None``
+  is every box in the install.
 - **Oldest due first** (`sends_due`): one queue ordered by how long each deal has
   rested in its `sending` state, so a first email and a later step cannot starve one
   another.
@@ -170,8 +175,16 @@ def machines():
 # ── From which box ────────────────────────────────────────────────
 
 
-def free_for_first_email(sequence: str | None = None, zone=None):
-    """The box that may send a first email for *sequence* to a lead in *zone* right now, or None.
+def pool_of(boxes=None):
+    """The boxes a pass may send from: *boxes*, or every box in the install when ``None``."""
+    from openoutsend.emails.models import Mailbox
+
+    return Mailbox.objects.all() if boxes is None else boxes
+
+
+def free_for_first_email(sequence: str | None = None, zone=None, boxes=None):
+    """The box among *boxes* (every box when ``None``) that may send a first email for
+    *sequence* to a lead in *zone* right now, or None.
 
     The clock speaks first and for the whole pool: outside the lead's working window
     (*zone*, the operator's when left out) no box may open a conversation with them,
@@ -187,13 +200,12 @@ def free_for_first_email(sequence: str | None = None, zone=None):
     spacing.
     """
     from openoutsend.core.sending_window import within_sending_window
-    from openoutsend.emails.models import Mailbox
 
     if not within_sending_window(zone=zone):
         return None
     now = timezone.now()
     ranked = [
-        (box, headroom) for box in Mailbox.objects.all()
+        (box, headroom) for box in pool_of(boxes)
         if box.free_now(now) and (headroom := box.headroom_today(sequence)) > 0
     ]
     if not ranked:
@@ -201,27 +213,30 @@ def free_for_first_email(sequence: str | None = None, zone=None):
     return max(ranked, key=lambda pair: pair[1])[0]
 
 
-def free_thread_box(deal):
+def free_thread_box(deal, boxes=None):
     """The box *deal*'s thread lives on, if it may send cold volume right now — else None.
 
-    The same gates as ``free_for_first_email``, on the one box the thread allows. The
-    spacing clock is re-read, because the queue is built before the loop that sends: a
-    send earlier in the loop moved the clock on a different copy of the box.
+    The same gates as ``free_for_first_email``, on the one box the thread allows, and
+    only when that box is among *boxes* (every box when ``None``). The spacing clock is
+    re-read, because the queue is built before the loop that sends: a send earlier in
+    the loop moved the clock on a different copy of the box.
     """
     from openoutsend.core.sending_window import within_sending_window
 
     box = deal.mailbox
     if box is None or not within_sending_window(zone=_zone_of(deal)):
         return None
+    if boxes is not None and not boxes.filter(pk=box.pk).exists():
+        return None
     box.refresh_from_db(fields=["next_send_at"])
     return box if box.free_now() and box.headroom_today(deal.sequence) > 0 else None
 
 
-def free_box(deal):
-    """The box that may carry *deal*'s due step right now, or ``None``."""
+def free_box(deal, boxes=None):
+    """The box among *boxes* that may carry *deal*'s due step right now, or ``None``."""
     if deal.thread_id is None:
-        return free_for_first_email(deal.sequence, _zone_of(deal))
-    return free_thread_box(deal)
+        return free_for_first_email(deal.sequence, _zone_of(deal), boxes)
+    return free_thread_box(deal, boxes)
 
 
 def plan_for(deal):
@@ -240,12 +255,13 @@ def plan_for(deal):
 
 
 def sends_due(*, sequence: str | None = None, agent_drafted: bool = False,
-              reached: set | None = None) -> Iterator[tuple]:
+              reached: set | None = None, boxes=None) -> Iterator[tuple]:
     """``(deal, box)`` for each due step that may go now — longest due first.
 
-    **The box:** a deal's first send takes the freest box in the install
-    (``free_for_first_email``); every later one stays on its thread's box, because
-    writing from another would break the conversation. **A send whose box is not free
+    **The box:** a deal's first send takes the freest of *boxes*, every box in the
+    install when ``None`` (``free_for_first_email``); every later one stays on its
+    thread's box, because writing from another would break the conversation, and waits
+    when that box is not among *boxes*. **A send whose box is not free
     is skipped, not waited for**, so one busy box holds its own threads to the next
     pass while the rest continue. **The window is each lead's own**: a send whose lead
     is outside 08:00–20:00 where they are is skipped, and the leads whose day it is go
@@ -268,11 +284,11 @@ def sends_due(*, sequence: str | None = None, agent_drafted: bool = False,
         if deal.lead_id in reached or (agent_drafted and not deal.due_step.is_email):
             continue
         if deal.thread_id is not None:
-            box = free_thread_box(deal)
+            box = free_thread_box(deal, boxes)
         elif (pool := (deal.sequence, _zone_of(deal))) not in pool_closed:
             # A pass only ever uses up boxes, and a window does not open mid-pass, so a
             # pool with none free for a sequence and a zone stays that way for both.
-            box = free_for_first_email(*pool)
+            box = free_for_first_email(*pool, boxes=boxes)
             if box is None:
                 pool_closed.add(pool)
         else:
@@ -285,7 +301,7 @@ def sends_due(*, sequence: str | None = None, agent_drafted: bool = False,
 # ── When next ─────────────────────────────────────────────────────
 
 
-def next_first_email_at(now=None, sequence: str | None = None):
+def next_first_email_at(now=None, sequence: str | None = None, boxes=None):
     """When the pool could next open a conversation, or ``None`` if it never could.
 
     ``free_for_first_email`` says *not now* and cannot say *why* or *for how long* —
@@ -302,24 +318,23 @@ def next_first_email_at(now=None, sequence: str | None = None):
     Leads in different zones open at different hours, so the earliest due first email
     of each zone is asked, and the soonest of them wins.
 
-    The soonest box wins, because one free box is all a send needs. ``None`` means no
-    mailbox is connected — the one state no amount of waiting resolves. A drained *lead*
-    pool is not this function's business: with nobody waiting it answers for the boxes,
-    on the operator's clock.
+    The soonest of *boxes* (every box when ``None``) wins, because one free box is all a
+    send needs. ``None`` means no mailbox is connected — the one state no amount of
+    waiting resolves. A drained *lead* pool is not this function's business: with nobody
+    waiting it answers for the boxes, on the operator's clock.
     """
     from openoutsend.core.sending_window import next_window_open
-    from openoutsend.emails.models import Mailbox
     from openoutsend.emails.models.mailbox import _local_midnight
 
     now = now or timezone.now()
     tomorrow = _local_midnight() + timedelta(days=1)
-    boxes = [(box.next_send_at, box.headroom_today(sequence) > 0) for box in Mailbox.objects.all()]
+    clocks = [(box.next_send_at, box.headroom_today(sequence) > 0) for box in pool_of(boxes)]
     return min(
         (
             next_window_open(max(earliest, next_send_at or earliest) if has_headroom
                              else max(earliest, tomorrow), zone)
             for zone, earliest in _earliest_first_email_by_zone(now, sequence).items()
-            for next_send_at, has_headroom in boxes
+            for next_send_at, has_headroom in clocks
         ),
         default=None,
     )

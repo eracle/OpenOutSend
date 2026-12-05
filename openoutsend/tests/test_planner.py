@@ -462,6 +462,46 @@ def test_a_later_step_waits_while_its_threads_box_is_spaced_or_spent(site_config
         assert list(sends_due()) == []
 
 
+def test_a_first_email_picks_only_among_the_boxes_it_is_given(site_config):
+    """A freer box outside the scope is never chosen."""
+    from openoutsend.emails.models import Mailbox
+
+    campaign = maillog.mailbox("campaign@corp.com", daily_limit=2)
+    maillog.mailbox("idle@corp.com", daily_limit=9)
+    scope = Mailbox.objects.filter(pk=campaign.pk)
+
+    with _open_window():
+        assert free_for_first_email(boxes=scope) == campaign
+        assert free_box(_due(), scope) == campaign
+
+
+def test_a_scope_with_no_free_box_opens_nothing(site_config):
+    """An empty scope, or one whose box is spent, sends nothing however free the rest are."""
+    from openoutsend.emails.models import Mailbox
+
+    spent = maillog.mailbox("spent@corp.com", daily_limit=0)
+    maillog.mailbox("idle@corp.com", daily_limit=9)
+
+    with _open_window():
+        assert free_for_first_email(boxes=Mailbox.objects.none()) is None
+        assert free_for_first_email(boxes=Mailbox.objects.filter(pk=spent.pk)) is None
+
+
+def test_a_later_step_waits_when_its_threads_box_is_outside_the_scope(site_config, two_steps):
+    """A thread lives on one box, and a pass held to others leaves its step for a pass
+    allowed that box."""
+    from openoutsend.emails.models import Mailbox
+
+    own = maillog.mailbox("own@corp.com", daily_limit=9)
+    other = maillog.mailbox("other@corp.com", daily_limit=9)
+    deal = _in_thread(own, two_steps, sending(1))
+
+    with _open_window():
+        assert free_thread_box(deal, Mailbox.objects.filter(pk=other.pk)) is None
+        assert list(sends_due(boxes=Mailbox.objects.filter(pk=other.pk))) == []
+        assert free_thread_box(deal, Mailbox.objects.filter(pk=own.pk)) == own
+
+
 def test_the_spacing_clock_is_read_again_for_each_send(site_config, two_steps):
     """The queue is built before the loop that sends, so a send earlier in it moved the
     clock on another copy of the box."""

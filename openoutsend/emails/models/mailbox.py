@@ -6,6 +6,7 @@ from django.db import models
 from django.utils import timezone
 
 from openoutsend.core.conf import WARM_FLOOR_SENDS
+from openoutsend.core.encryption import EncryptedTextField
 from openoutsend.core.sending_window import operator_timezone
 
 
@@ -21,12 +22,16 @@ def _local_midnight():
         hour=0, minute=0, second=0, microsecond=0)
 
 
-class MailboxManager(models.Manager):
+class MailboxQuerySet(models.QuerySet):
     """Pool-level send pacing — the daily-cap accounting. Which box sends is the
-    planner's question (``openoutsend/planner.py``)."""
+    planner's question (``openoutsend/planner.py``).
+
+    A queryset rather than a manager, so a pass scoped to some boxes
+    (``run_send_pass(boxes=...)``) asks the same questions of its own pool.
+    """
 
     def remaining_today(self, sequence: str | None = None) -> int:
-        """Total sends left across the pool today (Σ per-box headroom), for *sequence*
+        """Total sends left across these boxes today (Σ per-box headroom), for *sequence*
         where a box keeps one budget per sequence.
 
         0 when no boxes exist or every box is at its cap.
@@ -134,7 +139,9 @@ class Mailbox(models.Model):
     # The SMTP login — always the address itself (a mailbox you own logs in as
     # itself), kept as its own column for the unique constraint.
     username = models.CharField(max_length=320, unique=True)
-    password = models.CharField(max_length=255)
+    # The app password, or a resend box's API key: encrypted in the store and read back
+    # as the text (``core/encryption.py``).
+    password = EncryptedTextField()
     from_address = models.EmailField(max_length=320)
     # Sign-off appended verbatim to every email sent from this box (steps and
     # answers alike). Per box, not global: the signature is part of the sending
@@ -169,7 +176,7 @@ class Mailbox(models.Model):
     # other's. Replies ignore it entirely (see ``sent_today``). Null = free now.
     next_send_at = models.DateTimeField(null=True, blank=True)
 
-    objects = MailboxManager()
+    objects = MailboxQuerySet.as_manager()
 
     class Meta:
         verbose_name_plural = "Mailboxes"
