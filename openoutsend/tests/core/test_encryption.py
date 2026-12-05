@@ -100,3 +100,20 @@ def test_the_migration_encrypts_a_plain_password_where_it_lies(given_key):
 
     migration.decrypt_passwords(apps, editor)
     assert _stored(box) == "plain-password"
+
+
+@pytest.mark.django_db
+def test_the_migration_run_twice_encrypts_once(given_key):
+    box = Mailbox.objects.create(username="a@corp.com", from_address="a@corp.com",
+                                 password="placeholder")
+    with connection.cursor() as cursor:
+        cursor.execute(f"UPDATE {Mailbox._meta.db_table} SET password = %s WHERE id = %s",
+                       ["plain-password", box.pk])
+    editor = SimpleNamespace(connection=connection)
+
+    migration.encrypt_passwords(apps, editor)
+    once = _stored(box)
+    migration.encrypt_passwords(apps, editor)
+
+    assert _stored(box) == once
+    assert Mailbox.objects.get(pk=box.pk).password == "plain-password"
