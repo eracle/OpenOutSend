@@ -32,7 +32,6 @@ import logging
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from django.conf import settings
 from django.utils import timezone
 
 from openoutsend.core.business_time import is_business_day
@@ -90,8 +89,11 @@ def next_window_open(now: datetime | None = None, zone: ZoneInfo | None = None) 
 
 
 def _work_hours_enforced() -> bool:
-    """Whether the 08:00–20:00 half of the window is checked (``OUTSEND_ENFORCE_WORK_HOURS``)."""
-    return getattr(settings, "OUTSEND_ENFORCE_WORK_HOURS", True)
+    """Whether the 08:00–20:00 half of the window is checked (``enforce_work_hours``,
+    ``OUTSEND_ENFORCE_WORK_HOURS``)."""
+    from openoutsend.core.config import current
+
+    return current().enforce_work_hours
 
 
 def lead_timezone(lead) -> ZoneInfo:
@@ -115,15 +117,17 @@ def load_zone(name: str) -> ZoneInfo | None:
 
 
 def operator_timezone() -> ZoneInfo:
-    """The operator's timezone: ``OUTSEND_OPERATOR_TIMEZONE`` when set, else their country's; UTC if neither.
+    """The operator's timezone: ``operator_timezone`` (``OUTSEND_OPERATOR_TIMEZONE``) when
+    set, else their country's; UTC if neither.
 
     Raises ``OutsendError`` for a zone name the tz database does not know: a typo read
     as UTC would move every send by hours without a word.
     """
+    from openoutsend.core.config import current
     from openoutsend.core.operator import operator_country
     from openoutsend.errors import OutsendError
 
-    name = (getattr(settings, "OUTSEND_OPERATOR_TIMEZONE", "") or "").strip()
+    name = current().operator_timezone.strip()
     if not name:
         return _zone_for_country(operator_country())
     zone = load_zone(name)

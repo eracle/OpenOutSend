@@ -58,10 +58,10 @@ IMAP_TIMEOUT_SECONDS = 30
 
 def enforced() -> bool:
     """Whether a mailbox's daily first contacts follow the measured ramp
-    (``OUTSEND_ENFORCE_WARM_CAPACITY``, default off)."""
-    from django.conf import settings
+    (``enforce_warm_capacity``, ``OUTSEND_ENFORCE_WARM_CAPACITY``; default off)."""
+    from openoutsend.core.config import current
 
-    return getattr(settings, "OUTSEND_ENFORCE_WARM_CAPACITY", False)
+    return current().enforce_warm_capacity
 
 
 def measure_pool() -> None:

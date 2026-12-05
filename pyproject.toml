@@ -8,7 +8,7 @@ name = "openoutsend"
 # derived at publish time from this repo's commit count (`.github/workflows/deploy.yml`,
 # job `publish-pypi`), because every green push to `main` releases and PyPI version
 # numbers are single-use.
-version = "1.0.0"
+version = "1.1.0"
 description = "The sending half of OpenOutreach: reads qualified leads on stdin and mails them from your own box."
 readme = "README.md"
 requires-python = ">=3.12"

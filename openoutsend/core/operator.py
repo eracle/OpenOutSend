@@ -5,7 +5,7 @@ Self-hosted means one operator, so identity is a lookup, not a parameter. The na
 signs the mail and binds the outreach agent's persona; the country decides which
 local clock the sending window is measured in.
 
-The country stays a plain **setting**: it is not a credential, there is nothing to
+The country is plain **configuration** (``core/config.py``): it is not a credential, there is nothing to
 verify it against, and a blank one has a defined meaning (UTC) rather than a reason to
 stop a run. What `check_ready()` refuses to start without is the opposite of all three.
 
@@ -55,9 +55,9 @@ def set_operator(*, full_name: str, email: str = ""):
 
 def operator_country() -> str:
     """The operator's ISO 3166 alpha-2 country code, or ``""`` when unset."""
-    from django.conf import settings
+    from openoutsend.core.config import current
 
-    return getattr(settings, "OUTSEND_OPERATOR_COUNTRY", "") or ""
+    return current().operator_country
 
 
 def seller_full_name() -> str:

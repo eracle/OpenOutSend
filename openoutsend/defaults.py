@@ -1,11 +1,11 @@
 """What a host project must put in its settings for `openoutsend`'s apps to run.
 
 This repo's own `settings.py` is one host; OpenOutreach, which installs these apps in
-its registry next to OpenOutFind's, is another. Both splat `app_settings()` rather than
-each spelling the names out, so a name the apps start reading arrives in both from one
-definition instead of two that can drift.
+its registry next to OpenOutFind's, is another. Both take `APPS` from here. What the
+apps run *with* is not a setting at all: it is the config a call is handed, or
+`OUTSEND_*` (`core/config.py`), read on every call rather than once at import.
 
-Only what the *apps* read belongs here. `SECRET_KEY`, `DATABASES` and the rest are the
+Only what the *apps* need belongs here. `SECRET_KEY`, `DATABASES` and the rest are the
 host's own business — as is `AUTH_USER_MODEL`, which `emails/models/maillog.py` reads
 but which every Django project already has; the requirement it does carry is that
 `django.contrib.auth` be installed.
@@ -82,38 +82,3 @@ def postgres_database(url: str) -> dict:
         "PORT": str(parts.port or ""),
         "OPTIONS": dict(parse_qsl(parts.query)),
     }
-
-
-def app_settings() -> dict:
-    """The settings names `openoutsend`'s apps read, for a host to splat into its module."""
-    return {
-        # ISO 3166 alpha-2. Resolves the local clock the sending window is measured in.
-        # A setting rather than a checked answer: it is not a credential, there is
-        # nothing to verify it against, and a blank one has a defined meaning (UTC)
-        # instead of stopping a run. The model and its key are the opposite on all three
-        # counts, which is why `first_run.check_ready()` refuses to start without them.
-        "OUTSEND_OPERATOR_COUNTRY": os.environ.get("OUTSEND_OPERATOR_COUNTRY", ""),
-        # An IANA zone name that overrides the country's first zone, for an operator in
-        # a country with several (the Canary Islands are not Madrid). Blank: the country.
-        "OUTSEND_OPERATOR_TIMEZONE": os.environ.get("OUTSEND_OPERATOR_TIMEZONE", ""),
-        # Two independent gates on a first email leaving, both on by default. Split
-        # rather than one "sending window" toggle because an operator can want either
-        # without the other — hold the 08:00–20:00 line but let Saturday/Sunday sends
-        # go out, which the combined flag could not express.
-        "OUTSEND_ENFORCE_WORK_HOURS": env_flag("OUTSEND_ENFORCE_WORK_HOURS"),
-        "OUTSEND_ENFORCE_WEEKEND_PAUSE": env_flag("OUTSEND_ENFORCE_WEEKEND_PAUSE"),
-        # The measured warmup ramp on a mailbox's daily first contacts
-        # (`emails/warmth.py`), **off unless set**. Off, a mailbox may make up to the
-        # rail (`conf.WARM_CEILING_SENDS`) a day and its Sent folder is not read; on,
-        # it starts at the floor and climbs. A resend box's cap is `OUTSEND_DAILY_CAP`
-        # either way.
-        "OUTSEND_ENFORCE_WARM_CAPACITY": env_flag("OUTSEND_ENFORCE_WARM_CAPACITY", default=False),
-    }
-
-
-def env_flag(name: str, *, default: bool = True) -> bool:
-    """A boolean from the environment: unset keeps `default`, "0"/"false"/"no"/"off" turn it off."""
-    value = os.environ.get(name)
-    if value is None:
-        return default
-    return value.strip().lower() not in {"0", "false", "no", "off"}

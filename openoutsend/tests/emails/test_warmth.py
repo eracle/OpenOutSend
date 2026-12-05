@@ -244,8 +244,8 @@ class TestRampOff:
     Sent folder is never read."""
 
     @pytest.fixture(autouse=True)
-    def ramp_off(self, settings):
-        settings.OUTSEND_ENFORCE_WARM_CAPACITY = False
+    def ramp_off(self, monkeypatch):
+        monkeypatch.setenv("OUTSEND_ENFORCE_WARM_CAPACITY", "off")
 
     def test_a_floor_box_may_send_up_to_the_rail(self):
         box = _box(daily_limit=WARM_FLOOR_SENDS)

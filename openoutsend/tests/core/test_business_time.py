@@ -19,16 +19,16 @@ def test_add_business_days_of_zero_is_the_start_itself():
     assert add_business_days(FRIDAY, 0) == FRIDAY
 
 
-def test_with_the_weekend_pause_on_friday_to_monday_is_one_day(settings):
-    settings.OUTSEND_ENFORCE_WEEKEND_PAUSE = True
+def test_with_the_weekend_pause_on_friday_to_monday_is_one_day(monkeypatch):
+    monkeypatch.setenv("OUTSEND_ENFORCE_WEEKEND_PAUSE", "on")
 
     assert business_days_between(FRIDAY, datetime.fromisoformat("2026-10-12T09:00:00+00:00")) == 1
     assert business_days_between(FRIDAY, FRIDAY + timedelta(days=15)) == 10
 
 
-def test_with_the_weekend_pause_off_every_day_counts(settings):
+def test_with_the_weekend_pause_off_every_day_counts(monkeypatch):
     """An operator who sends at weekends waits in calendar days: Friday + 1 is Saturday."""
-    settings.OUTSEND_ENFORCE_WEEKEND_PAUSE = False
+    monkeypatch.setenv("OUTSEND_ENFORCE_WEEKEND_PAUSE", "off")
     monday = datetime.fromisoformat("2026-10-12T09:00:00+00:00")
 
     assert add_business_days(FRIDAY, 1) == datetime.fromisoformat("2026-10-10T00:00:00+00:00")
@@ -37,11 +37,11 @@ def test_with_the_weekend_pause_off_every_day_counts(settings):
     assert business_days_between(FRIDAY, FRIDAY + timedelta(days=15)) == 15
 
 
-def test_working_days_are_counted_on_the_leads_calendar(settings):
+def test_working_days_are_counted_on_the_leads_calendar(monkeypatch):
     """Friday 22:00 UTC is already Saturday 09:00 in Sydney, so the next working day
     there is Monday in Sydney — Sunday 13:00 UTC — and Thursday evening UTC to Friday
     morning UTC is no working day at all in Sydney, where both are Friday."""
-    settings.OUTSEND_ENFORCE_WEEKEND_PAUSE = True
+    monkeypatch.setenv("OUTSEND_ENFORCE_WEEKEND_PAUSE", "on")
     sydney = ZoneInfo("Australia/Sydney")
     friday_night = datetime.fromisoformat("2026-10-09T22:00:00+00:00")
 

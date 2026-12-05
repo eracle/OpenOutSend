@@ -7,14 +7,13 @@ history belongs there.
 
 **These apps are hosted twice.** OpenOutreach installs them in one registry beside
 OpenOutFind's, which is why the labels are namespaced `outsend_*` — OpenOutFind has its
-own `core` — and why what the apps require of a host lives in `defaults.py` and is
-splatted here rather than spelled out in two settings modules that can drift.
+own `core` — and why what the apps require of a host (`APPS`) lives in `defaults.py`
+rather than spelled out in two settings modules that can drift.
 
-**The operator seam is the environment, and it is the whole of it.** A variable that
-only ever configures the process — where the state dir is, which local clock the sending
-window is measured in — is read here and lands as a setting. A variable that answers
-something a send cannot run without is read by `core/config.py` on every run and checked
-by `first_run.check_ready()` before any mail moves. Nothing is stored: what an operator
+**Only the process is configured here**: where the state dir and the database are. What
+a send runs with — the model, the campaign, the transport, the clock — is the config a
+call is handed, or `OUTSEND_*`, read by `core/config.py` on every call and checked by
+`first_run.check_ready()` before any mail moves. Nothing is stored: what an operator
 types is not this program's to remember, and what makes that safe is the check, not a
 row. The failure it guards against is real — a setting missing at the point of use is
 discovered mid-pass, per lead, with a mailbox already open.
@@ -46,9 +45,3 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # cap and the sending window both count from *their* midnight, not the server's.
 USE_TZ = True
 TIME_ZONE = "UTC"
-
-# ── The operator seam ─────────────────────────────────────────────
-
-# Splatted rather than spelled out, so a name the apps start reading arrives here and in
-# OpenOutreach's settings module from one definition instead of two that can drift.
-globals().update(defaults.app_settings())

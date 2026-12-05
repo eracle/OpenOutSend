@@ -39,10 +39,10 @@ def conversations_on(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def warm_capacity_on(settings):
+def warm_capacity_on(monkeypatch):
     """The suite's capacity tests are about the measured ramp, which an install turns on
     (``OUTSEND_ENFORCE_WARM_CAPACITY``). A test about the rail turns it off."""
-    settings.OUTSEND_ENFORCE_WARM_CAPACITY = True
+    monkeypatch.setenv("OUTSEND_ENFORCE_WARM_CAPACITY", "on")
 
 
 @pytest.fixture(autouse=True)
@@ -83,7 +83,7 @@ def site_config(db, operator, monkeypatch):
     """The environment a message can be written from, and the config that reads it."""
     monkeypatch.setenv(MESSAGE_ENV["product_docs"], PRODUCT_DOCS)
     monkeypatch.setenv(MESSAGE_ENV["campaign_target"], CAMPAIGN_TARGET)
-    return SiteConfig.load()
+    return SiteConfig.from_env()
 
 
 @pytest.fixture

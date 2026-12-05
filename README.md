@@ -330,11 +330,11 @@ came across with the transport now assert against this side's own models.
 | `openoutsend/machines/` | what any AgenticFSM machine whose entities have an address, a deal or not, needs to write to them. Two handlers are given to a state (`State(handler=)`) or handed over to by a state's function. A `Wait` says "not now" for a time counted from the entity's newest move in the library's log, then moves it on. A `Recheck` comes back to the entity by email while they are quiet: each of its `follow_ups` is sent on its day, written text or left to the model, as one logged move (the first may open the thread, with `subject=` and `mailbox=`); after the last, silence moves the entity on. `MailMachine(reply=Reply(...))` answers whoever writes, in every state, ahead of the state's own handler: the model answers in the thread and the entity stays (a logged move from the state to itself), says `stop` (the address is suppressed, in every machine), leaves the message for a person where the machine allows it, or moves the entity to an ending state the machine names. **Nobody owed an answer gets anything else**: a `Recheck` waits, and the machine refuses any send but the answer. `MailMachine` keeps each thread against its machine and entity. `openoutsend.setup()` starts Django for a program that calls any of this in its own process. The docstring of `machines/__init__.py` has an example |
 | `openoutsend/planner.py` | the send guards: which box may carry a due send, and when the next can go |
 | `openoutsend/settings.py` | this repo's own Django settings — one host of the apps, not the only one |
-| `openoutsend/defaults.py` | what any host must splat: `APPS`, `state_dir()`, `app_settings()` |
+| `openoutsend/defaults.py` | what any host takes from it: `APPS`, `state_dir()`, `database()` |
 | `openoutsend/send_pass.py` | one pass — read, run out the waits, answer, send — and the line saying what held it |
 | `openoutsend/send_job.py` | `send N` — passes until the goal is open, waiting out the send clocks |
 | `openoutsend/first_run.py` | what `check` verifies — the message fields, the model, the operator, the mailbox |
-| `openoutsend/core/config.py` | the `OUTSEND_*` a message is written from, read fresh on every run |
+| `openoutsend/core/config.py` | `SiteConfig`, what a run sends with: handed in as `config=`, else read from `OUTSEND_*` on every call |
 | `openoutsend/__main__.py` | the `outsend` console script |
 
 This repo carries no `roadmap/` of its own — open work for it lives in the `openoutreach-docs` repo,
@@ -348,7 +348,35 @@ never write a table name as a literal — ask the model (`Mailbox._meta.db_table
 
 ## Configuration
 
-The environment is the operator seam — the only way in a timer has:
+**Two ways in, one object.** What a run sends with is one frozen `SiteConfig`
+(`openoutsend/core/config.py`):
+
+- **From the environment.** The `outsend` CLI, a timer, `outfind find --json | outsend` and
+  OpenOutreach's wizard set the `OUTSEND_*` variables below. With no config handed in, that is
+  what every read sees.
+- **Passed in.** A program that imports OpenOutSend builds the object (or a dict of its
+  fields) and hands it to the call it makes, and nothing is read from or written to
+  `os.environ`. That way one process can run two campaigns, each on its own config:
+
+  ```python
+  import openoutsend
+  from openoutsend.core.config import SiteConfig
+  from openoutsend.send_pass import run_send_pass
+
+  config = SiteConfig(ai_model="anthropic:claude-haiku-5-5", llm_api_key=key,
+                      product_docs=docs, campaign_target=target,
+                      enforce_warm_capacity=True, encryption_key=fernet_key)
+  openoutsend.setup(config=config)
+  run_send_pass(boxes=campaign_boxes, config=config)
+  ```
+
+  `setup`, `check_ready`, `ingest`, `run_mail_pass` and `run_send_pass` take `config=`. Any
+  other call (a machine's handlers, `progress`) runs inside `with openoutsend.configured(config):`.
+  The object checks itself when it is built: an unknown transport, a negative cap, a reply
+  address with no `@` or a misspelled field raise right there, before any mail moves.
+
+A field's variable is `OUTSEND_` and its name in capitals. The box credentials and the operator
+are not fields: a box is connected once and kept in the store, the operator is a row.
 
 | | |
 | --- | --- |
@@ -385,8 +413,9 @@ what it *measured*: its spacing clock and the daily capacity it learned from the
 provider. Its credentials are seeded from the environment on the run that connects it,
 because a box is connected by an accepted SMTP login rather than by a variable.
 
-The store therefore still holds the mailbox's app password.
-`~/.openoutsend/data/db.sqlite3` is a file to keep: back it up, and do not copy it around.
+The store therefore holds the mailbox's app password, encrypted with the config's
+`encryption_key`. `~/.openoutsend/data/db.sqlite3` and the key are files to keep: back them up,
+and do not copy them around.
 
 ## The contract it has to implement
 

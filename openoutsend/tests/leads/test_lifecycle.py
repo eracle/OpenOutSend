@@ -49,9 +49,9 @@ def machine(relaunch):
 
 
 @pytest.fixture(autouse=True)
-def a_utc_clock_with_weekends_off_work(settings):
-    settings.OUTSEND_OPERATOR_TIMEZONE = "UTC"
-    settings.OUTSEND_ENFORCE_WEEKEND_PAUSE = True
+def a_utc_clock_with_weekends_off_work(monkeypatch):
+    monkeypatch.setenv("OUTSEND_OPERATOR_TIMEZONE", "UTC")
+    monkeypatch.setenv("OUTSEND_ENFORCE_WEEKEND_PAUSE", "on")
 
 
 @pytest.fixture(autouse=True)

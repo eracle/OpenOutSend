@@ -100,9 +100,9 @@ def deal_variables(deal) -> dict:
     not run: the same information either way, and a lead is never described to the
     agent as unknown while the sentences are sitting in the row.
     """
-    from openoutsend.core.config import SiteConfig
+    from openoutsend.core.config import current
 
-    config = SiteConfig.load()
+    config = current()
     return {
         "product_docs": config.product_docs or "",
         "campaign_target": config.campaign_target or "",

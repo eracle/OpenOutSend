@@ -150,10 +150,10 @@ CONVERSATION_CLOSES_AFTER_BUSINESS_DAYS = 5
 
 def conversations() -> bool:
     """Whether this install holds a conversation after a sequence's last step
-    (``OUTSEND_CONVERSATIONS``, default off)."""
-    from openoutsend.defaults import env_flag
+    (``conversations``, ``OUTSEND_CONVERSATIONS``; default off)."""
+    from openoutsend.core.config import current
 
-    return env_flag("OUTSEND_CONVERSATIONS", default=False)
+    return current().conversations
 
 # ----------------------------------------------------------------------
 # Grace (leads/lifecycle.opening_step) — how late a deal's first step may still go.
@@ -195,50 +195,35 @@ RESEND_DAILY_CAP = 50
 
 
 def transport() -> str:
-    """This install's transport (``OUTSEND_TRANSPORT``, default ``mailbox``).
+    """This install's transport (``transport``, ``OUTSEND_TRANSPORT``; default ``mailbox``).
 
-    An unknown name raises rather than falling back: sending through the wrong one
-    is not a default anybody chose.
+    An unknown name raises where the config is built rather than falling back: sending
+    through the wrong one is not a default anybody chose.
     """
-    import os
+    from openoutsend.core.config import current
 
-    from openoutsend.errors import OutsendError
-
-    value = (os.environ.get("OUTSEND_TRANSPORT") or TRANSPORT_MAILBOX).strip().lower()
-    if value not in TRANSPORTS:
-        raise OutsendError(f"OUTSEND_TRANSPORT must be one of {', '.join(TRANSPORTS)}, not {value!r}")
-    return value
+    return current().transport
 
 
 def resend_daily_cap() -> int:
-    """First contacts a Resend install may make per day (``OUTSEND_DAILY_CAP``, default 50)."""
-    import os
+    """First contacts a Resend install may make per day (``daily_cap``,
+    ``OUTSEND_DAILY_CAP``; default 50)."""
+    from openoutsend.core.config import current
 
-    from openoutsend.errors import OutsendError
-
-    value = (os.environ.get("OUTSEND_DAILY_CAP") or "").strip()
-    if not value:
-        return RESEND_DAILY_CAP
-    if not value.isdigit():
-        raise OutsendError(f"OUTSEND_DAILY_CAP must be a whole number, not {value!r}")
-    return int(value)
+    return current().daily_cap
 
 
 def reply_to() -> str:
-    """Where a resend install's mail is answered (``OUTSEND_REPLY_TO``), or "" for none.
+    """Where a resend install's mail is answered (``reply_to``, ``OUTSEND_REPLY_TO``), or
+    "" for none.
 
     An address on a domain whose MX is Resend's Inbound. Set, every send carries it as
     ``Reply-To`` and each mail pass reads what Resend received on its domain; unset,
     replies go to the From address and nothing reads them.
     """
-    import os
+    from openoutsend.core.config import current
 
-    from openoutsend.errors import OutsendError
-
-    value = (os.environ.get("OUTSEND_REPLY_TO") or "").strip().lower()
-    if value and "@" not in value:
-        raise OutsendError(f"OUTSEND_REPLY_TO must be an email address, not {value!r}")
-    return value
+    return current().reply_to
 
 # Mean realized gap: the floor plus the expected value of U[min, max].
 MEAN_SEND_INTERVAL_SECONDS = MIN_SEND_INTERVAL_SECONDS + (

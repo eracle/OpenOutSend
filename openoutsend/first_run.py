@@ -31,7 +31,7 @@ from __future__ import annotations
 import logging
 import os
 
-from openoutsend.core.config import LLM_ENV, MESSAGE_ENV
+from openoutsend.core.config import LLM_ENV, MESSAGE_ENV, takes_config
 from openoutsend.errors import OutsendError
 
 logger = logging.getLogger(__name__)
@@ -64,6 +64,7 @@ RESEND_ENV = {"address": "OUTSEND_MAILBOX_ADDRESS", "api_key": "OUTSEND_RESEND_A
 SIGNATURE_ENV = "OUTSEND_SIGNATURE"
 
 
+@takes_config
 def check_ready(*, agent_draft_active: bool = False) -> None:
     """Verify this run has everything a send needs, or stop naming what would give it.
 
@@ -74,6 +75,8 @@ def check_ready(*, agent_draft_active: bool = False) -> None:
     ``send --agent-draft`` is a calling agent writing the opener instead of a second,
     separately-keyed `AI_MODEL`, so an install running only that way is not asked for
     a key it will never spend.
+
+    ``config=`` (``core/config.py``) is what is checked; left out, `OUTSEND_*`.
     """
     missing = [
         *_check_message(),
@@ -90,9 +93,9 @@ def check_ready(*, agent_draft_active: bool = False) -> None:
 
 def _check_message() -> list[str]:
     """The message fields this run was not given."""
-    from openoutsend.core.config import SiteConfig, missing_message_config
+    from openoutsend.core.config import current, missing_message_config
 
-    return [MESSAGE_ENV[field] for field in missing_message_config(SiteConfig.load())]
+    return [MESSAGE_ENV[field] for field in missing_message_config(current())]
 
 
 # ── The model ─────────────────────────────────────────────────────
@@ -105,10 +108,10 @@ def _check_llm() -> list[str]:
     storing the answer. It buys the thing storing never did: a key rotated out from
     under a running timer fails here, before a lead is chosen, rather than mid-pass.
     """
-    from openoutsend.core.config import SiteConfig, missing_llm_config
+    from openoutsend.core.config import current, missing_llm_config
     from openoutsend.core.llm import verify_llm_credentials
 
-    config = SiteConfig.load()
+    config = current()
     missing = missing_llm_config(config)
     if missing:
         return [LLM_ENV[field] for field in missing]

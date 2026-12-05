@@ -25,14 +25,15 @@ from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta, tzinfo
 
-from django.conf import settings
-
 SATURDAY = 5
 
 
 def weekend_pause_enforced() -> bool:
-    """Whether Sat/Sun are shut (``OUTSEND_ENFORCE_WEEKEND_PAUSE``, default on)."""
-    return getattr(settings, "OUTSEND_ENFORCE_WEEKEND_PAUSE", True)
+    """Whether Sat/Sun are shut (``enforce_weekend_pause``, ``OUTSEND_ENFORCE_WEEKEND_PAUSE``;
+    default on)."""
+    from openoutsend.core.config import current
+
+    return current().enforce_weekend_pause
 
 
 def is_business_day(day: date) -> bool:

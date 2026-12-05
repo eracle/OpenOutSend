@@ -1,31 +1,36 @@
 # openoutsend/core/config.py
-"""What this install writes with, read from the environment on every run.
+"""What this run sends with: one object, handed in by the caller or read from `OUTSEND_*`.
 
-**These are answers a human gives, and this program is not the one asking.** Remembering
-what somebody typed is a convenience for somebody who types; an agent supplies its
-environment on every invocation and has nothing to remember. So there is no row and no
-singleton here — `OUTSEND_*` is the whole configuration surface, and it is read fresh
-each run.
+**Two ways in, one object.** A program that imports OpenOutSend passes a ``SiteConfig``
+(or a dict of its fields) to the call it makes — ``run_send_pass(config=...)``,
+``ingest(..., config=...)`` — or wraps any other work in ``configured(config)``. The
+`outsend` CLI, a timer and OpenOutreach's wizard set ``OUTSEND_*`` instead, and with no
+config handed in, that is what every read sees (``SiteConfig.from_env``). Inside, every
+read is ``current()``, so nothing below the entry point knows which way it came.
 
-**The defect that put these in the store is fixed by checking, not by storing.** An
-install whose timer unit had lost a variable used to get no answer at startup and a
-traceback in the middle of a pass — per lead, with a mailbox already open and a lead
-already chosen. What prevents that is `first_run.check_ready()` running before any mail
-moves and naming every missing variable at once; persistence never had anything to do
-with it.
+**Handed in, never remembered.** There is no row and no singleton: a host that runs two
+campaigns builds two configs, and neither leaks into the other's call. What an operator
+types is not this program's to remember, and what makes that safe is
+`first_run.check_ready()`, which names every missing value before any mail moves.
 
 **What the pipeline *measures* still lives in the store** — the mailbox's spacing clock
 and its learned capacity, the transport log, suppression. The line is who produced the
-value, not whether it is a secret: `Mailbox` has held an app password since the transport
-arrived, and still does.
+value, not whether it is a secret: a box's password is in the store, encrypted
+(``core/encryption.py``), because connecting it is what produced the row.
 """
 from __future__ import annotations
 
+import dataclasses
+import functools
 import os
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 
-# What each field is read from. The environment is the only way in a timer has, and now
-# the only way in at all.
+from openoutsend.core.conf import RESEND_DAILY_CAP, TRANSPORT_MAILBOX, TRANSPORTS
+
+# What each field is read from when no config is handed in.
 LLM_ENV = {
     "ai_model": "OUTSEND_AI_MODEL",
     "llm_api_key": "OUTSEND_LLM_API_KEY",
@@ -48,15 +53,30 @@ MESSAGE_ENV = {
 # is one, and an install that never offers a call is a normal install.
 REQUIRED_MESSAGE_FIELDS = ("product_docs", "campaign_target")
 
+# How it sends, and on whose clock.
+SENDING_ENV = {
+    "transport": "OUTSEND_TRANSPORT",
+    "daily_cap": "OUTSEND_DAILY_CAP",
+    "reply_to": "OUTSEND_REPLY_TO",
+    "conversations": "OUTSEND_CONVERSATIONS",
+    "enforce_warm_capacity": "OUTSEND_ENFORCE_WARM_CAPACITY",
+    "enforce_work_hours": "OUTSEND_ENFORCE_WORK_HOURS",
+    "enforce_weekend_pause": "OUTSEND_ENFORCE_WEEKEND_PAUSE",
+    "operator_country": "OUTSEND_OPERATOR_COUNTRY",
+    "operator_timezone": "OUTSEND_OPERATOR_TIMEZONE",
+    "encryption_key": "OUTSEND_ENCRYPTION_KEY",
+}
+
+ENV = {**LLM_ENV, **MESSAGE_ENV, **SENDING_ENV}
+
 
 @dataclass(frozen=True)
 class SiteConfig:
     """The configuration this run was given.
 
     Frozen because nothing may write it: a value edited at runtime would live until the
-    process ended and then be gone, which is the silent half-persistence this replaced.
-    Empty string rather than None throughout — "unset" and "deliberately blank" are the
-    same state to a prompt template, and the template renders every one of them as text.
+    process ended and then be gone. Empty string rather than None for text — "unset" and
+    "deliberately blank" are the same state to a prompt template.
     """
 
     # A pydantic-ai model identifier in `provider:model` form. The provider lives inside
@@ -75,11 +95,112 @@ class SiteConfig:
     # Never required: the prompt renders its whole booking block only when this is set.
     booking_link: str = ""
 
+    # What the mail leaves through (`conf.py`, *Transport*): `mailbox` or `resend`.
+    transport: str = TRANSPORT_MAILBOX
+    # A resend box's first contacts a day; a mailbox's cap is measured instead.
+    daily_cap: int = RESEND_DAILY_CAP
+    # Where a resend install's mail is answered: an address on a domain whose MX is
+    # Resend's Inbound. Blank: replies go to the From address and nothing reads them.
+    reply_to: str = ""
+    # Whether a sequence ends in a conversation the model holds (`conf.py`, off).
+    conversations: bool = False
+    # The measured warmup ramp on a mailbox's first contacts (`emails/warmth.py`), off:
+    # a mailbox may then make the rail, `conf.WARM_CEILING_SENDS`, a day.
+    enforce_warm_capacity: bool = False
+    # Two independent gates on a first email leaving, both on: the 08:00–20:00 hours,
+    # and Saturday and Sunday shut. Split because an operator can want either alone.
+    enforce_work_hours: bool = True
+    enforce_weekend_pause: bool = True
+    # ISO 3166 alpha-2: the local clock the sending window is measured in. Blank is UTC.
+    operator_country: str = ""
+    # An IANA zone that overrides the country's first zone (the Canary Islands are not
+    # Madrid). Checked where it is read (`sending_window.operator_timezone`).
+    operator_timezone: str = ""
+    # The Fernet key a box's password is stored with (`core/encryption.py`). Blank: the
+    # state dir's key file.
+    encryption_key: str = ""
+
+    def __post_init__(self):
+        from openoutsend.errors import OutsendError
+
+        transport = self.transport.strip().lower()
+        if transport not in TRANSPORTS:
+            raise OutsendError(f"transport ({ENV['transport']}) must be one of "
+                               f"{', '.join(TRANSPORTS)}, not {self.transport!r}")
+        reply_to = self.reply_to.strip().lower()
+        if reply_to and "@" not in reply_to:
+            raise OutsendError(f"reply_to ({ENV['reply_to']}) must be an email address, "
+                               f"not {self.reply_to!r}")
+        if self.daily_cap < 0:
+            raise OutsendError(f"daily_cap ({ENV['daily_cap']}) must not be negative")
+        object.__setattr__(self, "transport", transport)
+        object.__setattr__(self, "reply_to", reply_to)
+
     @classmethod
-    def load(cls) -> "SiteConfig":
-        """This run's configuration, read from `OUTSEND_*`."""
-        return cls(**{field: _from_environment(variable)
-                      for field, variable in {**LLM_ENV, **MESSAGE_ENV}.items()})
+    def from_env(cls) -> "SiteConfig":
+        """This run's configuration, read from `OUTSEND_*`: what the CLI runs on."""
+        given = {}
+        for field in dataclasses.fields(cls):
+            raw = os.environ.get(ENV[field.name])
+            if raw is not None and raw.strip():
+                given[field.name] = _parsed(field, raw.strip())
+        return cls(**given)
+
+    @classmethod
+    def of(cls, config: "SiteConfig | Mapping") -> "SiteConfig":
+        """*config* as a ``SiteConfig``: itself, or one built from a dict of its fields.
+        An unknown key raises ``TypeError``, so a misspelled field is not ignored."""
+        return config if isinstance(config, cls) else cls(**config)
+
+
+def _parsed(field, raw: str):
+    """One environment value as *field*'s type."""
+    from openoutsend.errors import OutsendError
+
+    if field.type == "bool":
+        return raw.lower() not in {"0", "false", "no", "off"}
+    if field.type == "int":
+        if not raw.isdigit():
+            raise OutsendError(f"{ENV[field.name]} must be a whole number, not {raw!r}")
+        return int(raw)
+    return raw
+
+
+# ── The config in force ───────────────────────────────────────────
+
+_active: ContextVar[SiteConfig | None] = ContextVar("openoutsend_config", default=None)
+
+
+def current() -> SiteConfig:
+    """The config this call runs on: the one handed in (``configured``), else `OUTSEND_*`."""
+    return _active.get() or SiteConfig.from_env()
+
+
+@contextmanager
+def configured(config: SiteConfig | Mapping | None) -> Iterator[None]:
+    """Run the block on *config* (a ``SiteConfig`` or a dict of its fields). ``None``
+    changes nothing: the block runs on whatever was in force."""
+    if config is None:
+        yield
+        return
+    token = _active.set(SiteConfig.of(config))
+    try:
+        yield
+    finally:
+        _active.reset(token)
+
+
+def takes_config(function):
+    """Give *function* a ``config=`` keyword (a ``SiteConfig`` or a dict of its fields)
+    and run it on that config; left out, on whatever is in force, `OUTSEND_*` by default.
+    What an entry point a host calls is marked with."""
+
+    @functools.wraps(function)
+    def run(*args, config: SiteConfig | Mapping | None = None, **kwargs):
+        with configured(config):
+            return function(*args, **kwargs)
+
+    return run
 
 
 def missing_llm_config(config: SiteConfig) -> list[str]:
@@ -90,8 +211,3 @@ def missing_llm_config(config: SiteConfig) -> list[str]:
 def missing_message_config(config: SiteConfig) -> list[str]:
     """The fields a message cannot be written without, and that this run lacks."""
     return [field for field in REQUIRED_MESSAGE_FIELDS if not getattr(config, field)]
-
-
-def _from_environment(variable: str) -> str:
-    """One `OUTSEND_*` value, stripped — "" whether it was unset or blank."""
-    return (os.environ.get(variable) or "").strip()

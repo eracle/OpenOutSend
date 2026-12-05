@@ -221,9 +221,9 @@ def get_llm_model():
     before a pass touches a mailbox, so reaching either message means the environment
     changed under a run that had already started.
     """
-    from openoutsend.core.config import LLM_ENV, SiteConfig
+    from openoutsend.core.config import LLM_ENV, current
 
-    config = SiteConfig.load()
+    config = current()
     if not config.llm_api_key:
         raise ValueError(f"no LLM API key — set {LLM_ENV['llm_api_key']} and run `outsend check`.")
     if not config.ai_model:

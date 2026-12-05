@@ -88,7 +88,7 @@ def test_a_run_names_everything_it_is_missing_at_once():
 def test_the_environment_is_enough_to_be_ready(configured, smtp):
     check_ready()
 
-    config = SiteConfig.load()
+    config = SiteConfig.from_env()
     assert config.product_docs and config.campaign_target
     assert seller_full_name() == "Ada Lovelace"
     assert get_active_user().email == "ada@corp.com"
@@ -122,12 +122,12 @@ def test_a_second_pass_reconnects_nothing(configured, smtp):
 def test_the_model_is_read_fresh_on_every_run(configured, smtp, monkeypatch):
     """The environment is the answer, so changing it changes the next run — no revert."""
     check_ready()
-    assert SiteConfig.load().ai_model == "anthropic:claude-sonnet-4-5-20250929"
+    assert SiteConfig.from_env().ai_model == "anthropic:claude-sonnet-4-5-20250929"
 
     monkeypatch.setenv(LLM_ENV["ai_model"], "openai:gpt-4o")
     check_ready()
 
-    assert SiteConfig.load().ai_model == "openai:gpt-4o"
+    assert SiteConfig.from_env().ai_model == "openai:gpt-4o"
 
 
 def test_the_key_is_pinged_on_every_run(configured, smtp, llm):

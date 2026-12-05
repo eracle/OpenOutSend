@@ -75,19 +75,19 @@ class TestTheTwoFlagsAreIndependent:
     """`OUTSEND_ENFORCE_WORK_HOURS` and `OUTSEND_ENFORCE_WEEKEND_PAUSE` gate their own
     half of the window and nothing else — an operator can drop either alone."""
 
-    def test_weekend_pause_off_still_holds_the_hours(self, settings):
-        settings.OUTSEND_ENFORCE_WEEKEND_PAUSE = False
+    def test_weekend_pause_off_still_holds_the_hours(self, monkeypatch):
+        monkeypatch.setenv("OUTSEND_ENFORCE_WEEKEND_PAUSE", "off")
         assert _in_rome(_utc(SAT, 11)) is True    # Saturday noon Rome — now allowed
         assert _in_rome(_utc(SAT, 2)) is False    # Saturday 03:00 Rome — hours still hold
 
-    def test_work_hours_off_still_holds_the_weekend(self, settings):
-        settings.OUTSEND_ENFORCE_WORK_HOURS = False
+    def test_work_hours_off_still_holds_the_weekend(self, monkeypatch):
+        monkeypatch.setenv("OUTSEND_ENFORCE_WORK_HOURS", "off")
         assert _in_rome(_utc(WED, 2)) is True     # Wednesday 03:00 Rome — hours no longer checked
         assert _in_rome(_utc(SAT, 11)) is False   # Saturday — weekend pause still holds
 
-    def test_both_off_is_wide_open(self, settings):
-        settings.OUTSEND_ENFORCE_WORK_HOURS = False
-        settings.OUTSEND_ENFORCE_WEEKEND_PAUSE = False
+    def test_both_off_is_wide_open(self, monkeypatch):
+        monkeypatch.setenv("OUTSEND_ENFORCE_WORK_HOURS", "off")
+        monkeypatch.setenv("OUTSEND_ENFORCE_WEEKEND_PAUSE", "off")
         assert _in_rome(_utc(SAT, 2)) is True
 
 
@@ -122,15 +122,15 @@ class TestWhenItOpensAgain:
         opens = self._rome(_utc(SAT, 3))              # 04:00 Rome, Saturday
         assert (opens.day, opens.hour, opens.weekday()) == (SAT + 2, 8, 0)
 
-    def test_weekend_pause_off_a_friday_evening_opens_saturday_morning(self, settings):
+    def test_weekend_pause_off_a_friday_evening_opens_saturday_morning(self, monkeypatch):
         """With the weekend pause off, the wait no longer walks past Saturday."""
-        settings.OUTSEND_ENFORCE_WEEKEND_PAUSE = False
+        monkeypatch.setenv("OUTSEND_ENFORCE_WEEKEND_PAUSE", "off")
         opens = self._rome(_utc(SAT - 1, 21))          # 22:00 Rome, Friday
         assert (opens.day, opens.hour) == (SAT, 8)
 
-    def test_work_hours_off_a_weekend_night_opens_at_the_next_business_day_now(self, settings):
+    def test_work_hours_off_a_weekend_night_opens_at_the_next_business_day_now(self, monkeypatch):
         """With hours off, only the weekend walk applies — no jump to 08:00."""
-        settings.OUTSEND_ENFORCE_WORK_HOURS = False
+        monkeypatch.setenv("OUTSEND_ENFORCE_WORK_HOURS", "off")
         opens = self._rome(_utc(SAT, 3))               # 04:00 Rome, Saturday
         assert (opens.day, opens.hour, opens.weekday()) == (SAT + 2, 4, 0)
 
@@ -165,16 +165,16 @@ class TestTheLeadsOwnClock:
             opens = next_window_open(_utc(WED, 11), ZoneInfo("America/Los_Angeles"))
         assert opens == _utc(WED, 15)   # 08:00 Los Angeles
 
-    def test_a_lead_with_no_zone_reads_the_operators(self, settings):
-        settings.OUTSEND_OPERATOR_COUNTRY = "it"
+    def test_a_lead_with_no_zone_reads_the_operators(self, monkeypatch):
+        monkeypatch.setenv("OUTSEND_OPERATOR_COUNTRY", "it")
         assert lead_timezone(SimpleNamespace(timezone="")) == ZoneInfo("Europe/Rome")
 
-    def test_a_lead_with_a_zone_reads_it(self, settings):
-        settings.OUTSEND_OPERATOR_COUNTRY = "it"
+    def test_a_lead_with_a_zone_reads_it(self, monkeypatch):
+        monkeypatch.setenv("OUTSEND_OPERATOR_COUNTRY", "it")
         assert lead_timezone(SimpleNamespace(timezone="Asia/Kolkata")) == ZoneInfo("Asia/Kolkata")
 
-    def test_a_zone_the_database_lost_falls_back_to_the_operators(self, settings):
-        settings.OUTSEND_OPERATOR_COUNTRY = "it"
+    def test_a_zone_the_database_lost_falls_back_to_the_operators(self, monkeypatch):
+        monkeypatch.setenv("OUTSEND_OPERATOR_COUNTRY", "it")
         assert lead_timezone(SimpleNamespace(timezone="Mars/Olympus")) == ZoneInfo("Europe/Rome")
 
 
@@ -196,18 +196,18 @@ class TestResolvingTheZone:
         assert _zone_for_country("") == UTC
         assert _zone_for_country(None) == UTC
 
-    def test_reads_the_operators_configured_country(self, settings):
-        """The country is a setting on this side — there is no config table to load."""
-        settings.OUTSEND_OPERATOR_COUNTRY = "de"
+    def test_reads_the_operators_configured_country(self, monkeypatch):
+        """The country is read from the config in force — there is no config table to load."""
+        monkeypatch.setenv("OUTSEND_OPERATOR_COUNTRY", "de")
         assert operator_timezone() == ZoneInfo("Europe/Berlin")
 
-    def test_a_named_zone_wins_over_the_countrys_first(self, settings):
+    def test_a_named_zone_wins_over_the_countrys_first(self, monkeypatch):
         """Spain's first zone is Madrid; an operator in the Canaries names theirs."""
-        settings.OUTSEND_OPERATOR_COUNTRY = "es"
-        settings.OUTSEND_OPERATOR_TIMEZONE = "Atlantic/Canary"
+        monkeypatch.setenv("OUTSEND_OPERATOR_COUNTRY", "es")
+        monkeypatch.setenv("OUTSEND_OPERATOR_TIMEZONE", "Atlantic/Canary")
         assert operator_timezone() == ZoneInfo("Atlantic/Canary")
 
-    def test_an_unknown_zone_name_stops_the_run(self, settings):
-        settings.OUTSEND_OPERATOR_TIMEZONE = "Atlantic/Canaries"
+    def test_an_unknown_zone_name_stops_the_run(self, monkeypatch):
+        monkeypatch.setenv("OUTSEND_OPERATOR_TIMEZONE", "Atlantic/Canaries")
         with pytest.raises(OutsendError, match="OUTSEND_OPERATOR_TIMEZONE"):
             operator_timezone()

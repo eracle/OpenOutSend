@@ -34,7 +34,7 @@ def connected(site_config, monkeypatch):
     monkeypatch.setenv(LLM_ENV["ai_model"], "anthropic:claude-sonnet-4-5-20250929")
     monkeypatch.setenv(LLM_ENV["llm_api_key"], "sk-ada")
     maillog.mailbox()
-    return SiteConfig.load()
+    return SiteConfig.from_env()
 
 
 def _args(**kwargs) -> Namespace:

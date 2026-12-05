@@ -1,0 +1,141 @@
+"""The config a run is handed: from `OUTSEND_*`, or passed in as an object or a dict."""
+from __future__ import annotations
+
+import pytest
+
+from openoutsend.core.config import (
+    ENV,
+    SiteConfig,
+    configured,
+    current,
+    takes_config,
+)
+from openoutsend.errors import OutsendError
+
+
+@pytest.fixture
+def clean_env(monkeypatch):
+    """No `OUTSEND_*` in scope, so a test reads only what it sets."""
+    for variable in ENV.values():
+        monkeypatch.delenv(variable, raising=False)
+    return monkeypatch
+
+
+# ── From the environment ──────────────────────────────────────────
+
+
+class TestFromEnv:
+    def test_unset_it_is_the_defaults(self, clean_env):
+        config = SiteConfig.from_env()
+
+        assert config == SiteConfig()
+        assert config.enforce_work_hours is True
+        assert config.enforce_weekend_pause is True
+        assert config.enforce_warm_capacity is False
+        assert config.conversations is False
+
+    def test_each_variable_lands_in_its_field(self, clean_env):
+        clean_env.setenv("OUTSEND_AI_MODEL", "anthropic:claude-haiku-5-5")
+        clean_env.setenv("OUTSEND_TRANSPORT", "resend")
+        clean_env.setenv("OUTSEND_DAILY_CAP", "12")
+        clean_env.setenv("OUTSEND_REPLY_TO", "Reply@In.Example.com")
+
+        config = SiteConfig.from_env()
+
+        assert config.ai_model == "anthropic:claude-haiku-5-5"
+        assert config.transport == "resend"
+        assert config.daily_cap == 12
+        assert config.reply_to == "reply@in.example.com"
+
+    @pytest.mark.parametrize("value", ["0", "false", "False", "no", "NO", "  no  ", "off", "OFF"])
+    def test_falsy_spellings_turn_a_flag_off(self, clean_env, value):
+        clean_env.setenv("OUTSEND_ENFORCE_WEEKEND_PAUSE", value)
+        assert SiteConfig.from_env().enforce_weekend_pause is False
+
+    @pytest.mark.parametrize("value", ["1", "true", "yes", "on", "anything"])
+    def test_anything_else_turns_a_flag_on(self, clean_env, value):
+        clean_env.setenv("OUTSEND_ENFORCE_WARM_CAPACITY", value)
+        assert SiteConfig.from_env().enforce_warm_capacity is True
+
+    def test_the_two_guards_switch_off_independently(self, clean_env):
+        clean_env.setenv("OUTSEND_ENFORCE_WEEKEND_PAUSE", "false")
+
+        config = SiteConfig.from_env()
+
+        assert config.enforce_work_hours is True
+        assert config.enforce_weekend_pause is False
+
+    def test_a_blank_variable_is_unset(self, clean_env):
+        clean_env.setenv("OUTSEND_DAILY_CAP", "   ")
+        assert SiteConfig.from_env().daily_cap == SiteConfig().daily_cap
+
+    def test_a_cap_that_is_not_a_number_is_refused(self, clean_env):
+        clean_env.setenv("OUTSEND_DAILY_CAP", "lots")
+        with pytest.raises(OutsendError, match="OUTSEND_DAILY_CAP"):
+            SiteConfig.from_env()
+
+    def test_an_unknown_transport_is_refused(self, clean_env):
+        clean_env.setenv("OUTSEND_TRANSPORT", "carrier-pigeon")
+        with pytest.raises(OutsendError, match="OUTSEND_TRANSPORT"):
+            SiteConfig.from_env()
+
+
+# ── Built in code ─────────────────────────────────────────────────
+
+
+class TestBuiltInCode:
+    def test_a_malformed_reply_to_is_refused(self):
+        with pytest.raises(OutsendError, match="reply_to"):
+            SiteConfig(reply_to="reply.example.com")
+
+    def test_a_negative_cap_is_refused(self):
+        with pytest.raises(OutsendError, match="daily_cap"):
+            SiteConfig(daily_cap=-1)
+
+    def test_a_dict_of_fields_is_a_config(self):
+        assert SiteConfig.of({"transport": "Resend", "daily_cap": 3}) == SiteConfig(
+            transport="resend", daily_cap=3)
+
+    def test_a_config_is_itself(self):
+        config = SiteConfig(daily_cap=3)
+        assert SiteConfig.of(config) is config
+
+    def test_an_unknown_key_is_refused(self):
+        """A misspelled field would otherwise run on its default without a word."""
+        with pytest.raises(TypeError):
+            SiteConfig.of({"daily_capp": 3})
+
+
+# ── The config in force ───────────────────────────────────────────
+
+
+class TestInForce:
+    def test_with_nothing_handed_in_it_is_the_environment(self, clean_env):
+        clean_env.setenv("OUTSEND_DAILY_CAP", "9")
+        assert current().daily_cap == 9
+
+    def test_a_handed_in_config_wins_over_the_environment(self, clean_env):
+        clean_env.setenv("OUTSEND_DAILY_CAP", "9")
+
+        with configured({"daily_cap": 4}):
+            assert current().daily_cap == 4
+
+        assert current().daily_cap == 9
+
+    def test_none_changes_nothing(self, clean_env):
+        with configured(SiteConfig(daily_cap=4)), configured(None):
+            assert current().daily_cap == 4
+
+    def test_the_config_is_dropped_when_the_block_raises(self, clean_env):
+        with pytest.raises(RuntimeError), configured(SiteConfig(daily_cap=4)):
+            raise RuntimeError
+        assert current().daily_cap == SiteConfig().daily_cap
+
+    def test_an_entry_point_runs_on_the_config_it_is_handed(self, clean_env):
+        @takes_config
+        def cap():
+            return current().daily_cap
+
+        assert cap(config=SiteConfig(daily_cap=2)) == 2
+        assert cap(config={"daily_cap": 5}) == 5
+        assert cap() == SiteConfig().daily_cap

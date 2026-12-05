@@ -284,13 +284,13 @@ def _check(args: argparse.Namespace) -> int:
     required — it is the same work, run early, where a missing variable costs a second
     instead of a pass.
     """
-    from openoutsend.core.config import SiteConfig
+    from openoutsend.core.config import current
     from openoutsend.core.operator import seller_full_name
     from openoutsend.emails.models import Mailbox
     from openoutsend.first_run import check_ready
 
     check_ready()
-    print(f"ready: written by {SiteConfig.load().ai_model}, "
+    print(f"ready: written by {current().ai_model}, "
           f"signed by {seller_full_name()}, sending from {Mailbox.objects.first()}",
           file=sys.stderr)
     return 0

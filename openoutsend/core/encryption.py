@@ -5,11 +5,12 @@ that database, so a credential is never written as plain text. ``EncryptedTextFi
 encrypts on the way in and decrypts on the way out with Fernet (AES-128-CBC plus an
 HMAC), so the code that logs in reads ``mailbox.password`` as it always has.
 
-**The key.** ``OUTSEND_ENCRYPTION_KEY`` names it (a Fernet key: 32 url-safe base64
-bytes, ``Fernet.generate_key()``). Left unset, the key is the file ``encryption.key``
+**The key.** The config's ``encryption_key`` names it, handed in or from
+``OUTSEND_ENCRYPTION_KEY`` (a Fernet key: 32 url-safe base64 bytes,
+``Fernet.generate_key()``). Left blank, the key is the file ``encryption.key``
 in the state dir, written the first time a secret is stored, so a standalone install
-needs nothing set. A host whose state dir does not outlive the process must set the
-variable. **A lost key is lost credentials**: what was stored with it can only be
+needs nothing set. A host whose state dir does not outlive the process must hand the
+key in. **A lost key is lost credentials**: what was stored with it can only be
 entered again.
 """
 from __future__ import annotations
@@ -21,7 +22,9 @@ from pathlib import Path
 from django.core.exceptions import ImproperlyConfigured
 from django.db import models
 
-KEY_ENV = "OUTSEND_ENCRYPTION_KEY"
+from openoutsend.core.config import ENV
+
+KEY_ENV = ENV["encryption_key"]
 KEY_FILE = "encryption.key"
 
 
@@ -29,12 +32,14 @@ KEY_FILE = "encryption.key"
 
 
 def key() -> bytes:
-    """The Fernet key: ``OUTSEND_ENCRYPTION_KEY``, else the state dir's key file, made
-    on first use."""
-    given = os.environ.get(KEY_ENV, "").strip()
+    """The Fernet key: the config's ``encryption_key`` (``OUTSEND_ENCRYPTION_KEY``), else
+    the state dir's key file, made on first use."""
+    from openoutsend.core.config import current
+    from openoutsend.defaults import state_dir
+
+    given = current().encryption_key.strip()
     if given:
         return given.encode()
-    from openoutsend.defaults import state_dir
 
     path = state_dir() / KEY_FILE
     if not path.exists():
