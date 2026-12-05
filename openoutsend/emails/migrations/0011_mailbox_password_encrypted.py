@@ -5,7 +5,6 @@ stored is encrypted where it lies. Read and written with SQL of its own, because
 field reads every value back as a token and the stored ones are not tokens yet.
 """
 
-from django.core.exceptions import ImproperlyConfigured
 from django.db import migrations
 
 import openoutsend.core.encryption
@@ -23,18 +22,8 @@ def _rewrite(apps, schema_editor, convert):
                            [convert(password), pk])
 
 
-def _encrypt_unless_encrypted(password: str) -> str:
-    """*password* encrypted, unless it is already a token this key opens: run again, or
-    by a second process at the same moment, the migration leaves it as it is."""
-    try:
-        openoutsend.core.encryption.decrypt(password)
-    except ImproperlyConfigured:
-        return openoutsend.core.encryption.encrypt(password)
-    return password
-
-
 def encrypt_passwords(apps, schema_editor):
-    _rewrite(apps, schema_editor, _encrypt_unless_encrypted)
+    _rewrite(apps, schema_editor, openoutsend.core.encryption.encrypt)
 
 
 def decrypt_passwords(apps, schema_editor):
