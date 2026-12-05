@@ -58,7 +58,6 @@ def send_email(
     step=None,
     sequence: str = "",
     unsubscribe_url: str = "",
-    answers: bool = True,
 ):
     """Send ``body`` from ``mailbox`` to ``to_address``; return its ``Message`` row.
 
@@ -102,10 +101,6 @@ def send_email(
     ``unsubscribe_url`` is the line's own opt-out link, and a resend box cannot send
     without one: with no mailbox to read, a *Reply "stop"* would reach nobody, so the
     link is the opt-out in both the header and the footer (``_opt_out_for``).
-
-    ``answers`` is false for a delivery: a send that brings what they asked or paid
-    for and goes whatever they wrote, so whoever wrote before it is still owed their
-    answer (``contacts.is_an_answer``).
     """
     from openoutsend.emails import resend
     from openoutsend.emails.delivery_policy import record_failure
@@ -115,7 +110,7 @@ def send_email(
 
     def record():
         return _record_send(mailbox, email_message, body, thread, prompt_line, prompt, step,
-                            sequence, answers)
+                            sequence)
 
     row = record()
     try:
@@ -322,7 +317,7 @@ def _mint_message_id(from_address: str) -> str:
 
 
 def _record_send(mailbox, email_message: EmailMessage, body: str, thread, prompt_line,
-                 prompt: str, step, sequence: str, answers: bool = True):
+                 prompt: str, step, sequence: str):
     """Write the outbound row *before* the transport runs, thread it, and put it in
     its recipient's timeline.
 
@@ -355,7 +350,6 @@ def _record_send(mailbox, email_message: EmailMessage, body: str, thread, prompt
         prompt_path=str(step.path) if step else "",
         step=step.number if step else None,
         sequence=sequence,
-        answers=answers,
         sent_at=now,
         kind=Kind.OUTBOUND,
         classified_at=now,

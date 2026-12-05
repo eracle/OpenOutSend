@@ -13,7 +13,7 @@ own otherwise.
 **No automated email goes to someone owed an answer** (`_sendable_address`): a message
 of theirs nothing of ours has answered, in any machine, one left for a person included.
 The answer to it is the one email that may go, and a delivery (`deliver`), which brings
-what they asked or paid for and answers nothing.
+what they asked or paid for.
 
 `progress` stops after a move back to a state it already left, so it makes at most one
 turn or follow-up per call.
@@ -244,18 +244,17 @@ class MailMachine(Machine):
             prompt=prompt, unsubscribe_url=self.unsubscribe_url(entity),
         )
 
-    def deliver(self, entity, subject: str, body: str, *, mailbox, answers: bool = False):
+    def deliver(self, entity, subject: str, body: str, *, mailbox):
         """Send *entity* what they asked or paid for, in a thread of its own kept against
         them; returns its row.
 
         A delivery is never held: it goes to someone owed an answer, and to someone on
-        the suppression list, who asked for it all the same. It answers nothing they
-        wrote before it, so whoever was owed an answer still is; ``answers=True`` is for
-        the delivery that is itself the answer (what they wrote was the request).
+        the suppression list, who asked for it all the same. Like any email of ours that
+        is not a sequence's step, it answers what they wrote before it.
         """
         return channel.open_thread(
             self.name, self.key(entity), mailbox, self.address(entity), subject, body,
-            unsubscribe_url=self.unsubscribe_url(entity), answers=answers,
+            unsubscribe_url=self.unsubscribe_url(entity),
         )
 
     def answer(self, entity, body: str, *, prompt: str = ""):

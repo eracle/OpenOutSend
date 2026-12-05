@@ -68,12 +68,10 @@ def is_an_answer(ours: Message) -> bool:
     """Whether a send of ours answers what they wrote before it.
 
     A step of a sequence (a send that records its ``step``) does not: it was going on
-    its day whoever wrote. Neither does a delivery (a send recorded with
-    ``answers=False``), which brings what they asked or paid for whatever they wrote,
-    nor a send the receiver refused at the door, whose row records an attempt nobody
-    received.
+    its day whoever wrote. Neither does a send the receiver refused at the door, whose
+    row records an attempt nobody received.
     """
-    return ours.step is None and ours.answers and not ours.never_left
+    return ours.step is None and not ours.never_left
 
 
 def owed_addresses() -> set[str]:
