@@ -13,7 +13,7 @@ import pytest
 
 from openoutsend.core.config import LLM_ENV, MESSAGE_ENV, SiteConfig
 from openoutsend.core.operator import get_active_user, seller_full_name
-from openoutsend.emails.models import Mailbox
+from openoutsend.emails.models import Mailbox, Transport
 from openoutsend.errors import OutsendError
 from openoutsend.first_run import (
     MAILBOX_ENV,
@@ -280,6 +280,17 @@ def test_a_store_of_one_setup_refuses_the_other(resend_configured):
 
     with pytest.raises(OutsendError, match="one store is one setup"):
         check_ready()
+
+
+def test_a_store_with_a_box_of_its_transport_beside_others_is_ready(resend_configured):
+    """A host keeps a mailbox beside its resend box; the resend install is still ready,
+    whichever box was stored first."""
+    UserFactory()
+    maillog.mailbox("ada@corp.com")
+    Mailbox.objects.create(username="hello@corp.com", from_address="hello@corp.com",
+                           password="re_key", transport=Transport.RESEND)
+
+    check_ready()
 
 
 def test_an_unknown_transport_stops_the_run(configured, monkeypatch):

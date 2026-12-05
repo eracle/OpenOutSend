@@ -150,10 +150,11 @@ def _ensure_operator() -> list[str]:
 def _ensure_mailbox() -> list[str]:
     """Connect a mailbox. Returns the variables still unanswered.
 
-    Skipped once any box exists, because storing one costs an SMTP round trip and a
-    pass that already has somewhere to send from has nothing to check — unless that
-    box is of the other transport from the one ``OUTSEND_TRANSPORT`` names, which
-    stops the run rather than sending through a setup nobody asked for. The row is
+    Skipped once a box of the transport ``OUTSEND_TRANSPORT`` names exists, because
+    storing one costs an SMTP round trip and a pass that already has somewhere to send
+    from has nothing to check. A store whose boxes are all of the other transport stops
+    the run rather than sending through a setup nobody asked for. A host may keep boxes
+    of both, each for its own mail (``run_send_pass(boxes=)``). The row is
     seeded from the environment and then belongs to the pipeline: what it accumulates
     afterwards — the spacing clock, the capacity the provider taught it — is measured,
     and no variable can restate it.
@@ -164,14 +165,14 @@ def _ensure_mailbox() -> list[str]:
     wanted = transport()
     if wanted == TRANSPORT_RESEND:
         resend_daily_cap()  # read on every send; a malformed one stops the run here instead
-    stored = Mailbox.objects.first()
-    if stored is not None:
-        if stored.transport != wanted:
-            raise OutsendError(
-                f"this store sends through {stored.transport} ({stored.from_address}), "
-                f"but OUTSEND_TRANSPORT says {wanted} — one store is one setup; "
-                "point OUTSEND_HOME at another store to run the other")
+    if Mailbox.objects.filter(transport=wanted).exists():
         return []
+    other = Mailbox.objects.order_by("pk").first()
+    if other is not None:
+        raise OutsendError(
+            f"this store sends through {other.transport} ({other.from_address}), "
+            f"but OUTSEND_TRANSPORT says {wanted} — one store is one setup; "
+            "point OUTSEND_HOME at another store to run the other")
     if wanted == TRANSPORT_RESEND:
         return _connect_resend()
 
