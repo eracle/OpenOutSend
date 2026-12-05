@@ -52,7 +52,8 @@ class TestTheFrame:
         frame = render_frame(deal)
 
         assert "You follow the Mom Test method." in frame
-        assert "Never volunteer the product, and never ask for a meeting." in frame
+        assert "Never volunteer the product." in frame
+        assert "never ask for a meeting" not in frame
         assert "Never claim to have done something outside this conversation" in frame
         assert "No link of any kind" not in frame
 
@@ -296,7 +297,7 @@ class TestTheColdOpener:
         assert "No link of any kind" in prompt
         assert "No meeting request" in prompt
         assert "At most 75 words" in prompt
-        assert "never volunteer the product and never ask for a meeting" in prompt
+        assert "A first email asks for no meeting either" in prompt
 
     def test_an_install_with_no_lines_still_renders_an_opener(self, deal):
         assert "one genuine discovery question" in self._render(deal, None)

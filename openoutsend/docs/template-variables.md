@@ -29,7 +29,7 @@ They asked for {{ what_they_asked_for }}.
 {% endblock %}
 ```
 
-The frame carries the rules every message shares: the Mom Test strategy (discovery by default, one question per message, never volunteer the product, never ask for a meeting, the booking link only when they ask), what the writer can do and must never claim, and how a message reads. The model is asked for a short message as it would write on LinkedIn, 1-3 sentences, which is sent as the email's body; asked for an email it writes a business letter. What one message is for comes with its own prompt.
+The frame carries the rules every message shares: the Mom Test strategy (discovery by default, one question per message, never volunteer the product, a call offered with the booking link next to the question), what the writer can do and must never claim, and how a message reads. The model is asked for a short message as it would write on LinkedIn, 1-3 sentences, which is sent as the email's body; asked for an email it writes a business letter. What one message is for comes with its own prompt.
 
 ## What a step file receives
 
