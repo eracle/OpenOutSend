@@ -38,6 +38,11 @@ Set `to` to `{state}` and write `message`: a short message as described under Ho
 
 STOP_REASON = "asked to stop, or answered with an insult, in a reply"
 
+# The field of a logged decision that names the messages of theirs a state's own handler
+# read, by stored id: the model is never asked about those, in whatever state the entity
+# is later (`MailMachine.incoming`).
+READ = "read"
+
 
 class Turn(Decision):
     """One turn taken when they write: answer and stay, stop, or leave.
@@ -301,7 +306,9 @@ class Reply:
     ``ends`` are the states a turn may end in, each offered only from a state that has
     an edge to it. ``leaves`` are the states that take no reply turn (one whose own
     handler reads the reply, one nobody was written to from yet). Both name states by
-    their stored value, or are the states themselves.
+    their stored value, or are the states themselves. A handler that reads the reply
+    itself logs the stored ids of what it read under ``read`` in its decision, so the
+    turn is not taken on those messages once the entity is in a state that takes one.
 
     ``schema`` is the turn's own ``Turn`` subclass, for one that says more than where
     it goes. ``effect`` is a function of the entity and the turn, run after its message

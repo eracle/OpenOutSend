@@ -204,6 +204,10 @@ class Message(models.Model):
     prompt_path = models.CharField(max_length=500, blank=True, default="")
     step = models.PositiveSmallIntegerField(null=True, blank=True)
     sequence = models.CharField(max_length=500, blank=True, default="")
+    # Outbound only: false on a delivery, a send that brings what they asked or paid
+    # for and goes whatever they wrote, so it answers nothing of theirs
+    # (`contacts.is_an_answer`).
+    answers = models.BooleanField(default=True)
     # Provenance, never identity — see the class docstring.
     folder = models.CharField(max_length=255, blank=True, default="")
     uid = models.PositiveBigIntegerField(null=True, blank=True)

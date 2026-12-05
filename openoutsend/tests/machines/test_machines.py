@@ -1099,6 +1099,36 @@ def test_a_state_the_reply_leaves_takes_no_turn(table, box):
         requests.brief(1)
 
 
+def test_a_message_a_states_own_handler_read_is_never_the_models(table, box):
+    from agentic_fsm import Decision
+
+    class ReadIt(Decision):
+        to: States
+        read: list[int]
+
+    def read_it(entity):
+        theirs = running().incoming(entity)
+        return ReadIt(to=Intake.open, read=[theirs.pk]) if theirs else None
+
+    class Intake(States):
+        reading = InitialState("Its own handler reads what they write", handler=read_it)
+        open = State("Read, and resting", handler=Wait(rests=timedelta(days=5)))
+        closed = FinalState("Done")
+
+    intake = mail_machine(Intake, [(Intake.reading, Intake.open), (Intake.open, Intake.closed)], table,
+                          name="intake", reply=Reply(prompt=HOW_TO_ANSWER, leaves=("reading",)))
+    intake.start(1)
+    theirs = written_to(intake, box)
+    intake.fire(1)
+
+    assert intake.state_of(1) is Intake.open
+    assert intake.incoming(intake.load("1")) is None
+    assert intake.fire(1) is None
+
+    newer = they_wrote(theirs.thread, body="And Spain.", sent_at=timezone.now())
+    assert intake.incoming(intake.load("1")) == newer
+
+
 def test_a_turn_is_taken_only_when_the_reply_says_it_may(table, box):
     may = []
     requests = mail_machine(Request, REQUEST_EDGES, table, name="request",
@@ -1270,6 +1300,42 @@ def test_only_an_answer_goes_to_someone_owed_one(visitors, box):
 
     assert answer.body_text == "It is."
     assert visitors.follow_up(visitor, "Did the quote reach you?").body_text == "Did the quote reach you?"
+
+
+def test_a_delivery_goes_to_someone_owed_an_answer_and_leaves_them_owed(visitors, box):
+    from openoutsend.emails.contacts import owed_an_answer
+
+    thread = Thread.objects.get(machine="visitor", entity="1")
+    theirs = they_wrote(thread, body="Is delivery included?")
+    visitor = visitors.load("1")
+
+    delivered = visitors.deliver(visitor, "Your boxes", "Here they are.", mailbox=box)
+
+    assert delivered.thread != thread
+    assert (delivered.thread.machine, delivered.thread.entity) == ("visitor", "1")
+    assert owed_an_answer(ASKER) == theirs
+    assert visitors.incoming(visitor) == theirs
+    with pytest.raises(OutsendError, match="owed an answer"):
+        visitors.follow_up(visitor, "Did the boxes reach you?")
+
+
+def test_a_delivery_that_is_the_answer_leaves_nobody_owed(visitors, box):
+    from openoutsend.emails.contacts import owed_an_answer
+
+    they_wrote(Thread.objects.get(machine="visitor", entity="1"), body="Send me the boxes.")
+    visitor = visitors.load("1")
+
+    visitors.deliver(visitor, "Your boxes", "Here they are.", mailbox=box, answers=True)
+
+    assert owed_an_answer(ASKER) is None
+
+
+def test_a_delivery_goes_to_someone_suppressed(visitors, box):
+    suppress_email(ASKER, reason="asked to stop")
+
+    delivered = visitors.deliver(visitors.load("1"), "Your boxes", "Here they are.", mailbox=box)
+
+    assert delivered.to_address == ASKER
 
 
 def test_a_step_of_a_sequence_is_not_an_answer(box):

@@ -62,18 +62,19 @@ def _unanswered(thread) -> Message | None:
 
 
 def open_thread(machine: str, entity: str, mailbox, to_address: str, subject: str, body: str,
-                *, prompt: str = "", unsubscribe_url: str = "") -> Message:
+                *, prompt: str = "", unsubscribe_url: str = "", answers: bool = True) -> Message:
     """Send the email that opens a thread kept against *entity*; returns its row.
 
     The thread is made first, so the send is in it from the row it writes. A refused
     send raises (`sender.Refused`) inside the caller's transaction, which takes the
-    thread back with it.
+    thread back with it. *answers* is false for a delivery, which answers nothing they
+    wrote before it.
     """
     from openoutsend.emails.models import Thread
 
     thread = Thread.objects.create(mailbox=mailbox, machine=machine, entity=str(entity))
     return _send(mailbox, to_address, subject, body, thread=thread, prompt=prompt,
-                 unsubscribe_url=unsubscribe_url)
+                 unsubscribe_url=unsubscribe_url, answers=answers)
 
 
 def answer(message: Message, body: str, *, prompt: str = "", unsubscribe_url: str = "") -> Message:

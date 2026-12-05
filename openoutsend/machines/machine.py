@@ -12,7 +12,8 @@ own otherwise.
 
 **No automated email goes to someone owed an answer** (`_sendable_address`): a message
 of theirs nothing of ours has answered, in any machine, one left for a person included.
-The answer to it is the one email that may go.
+The answer to it is the one email that may go, and a delivery (`deliver`), which brings
+what they asked or paid for and answers nothing.
 
 `progress` stops after a move back to a state it already left, so it makes at most one
 turn or follow-up per call.
@@ -30,7 +31,7 @@ from django.utils import timezone
 
 from openoutsend.errors import OutsendError
 from openoutsend.machines import channel
-from openoutsend.machines.handlers import STOP_REASON, Recheck, Reply, Wait, left_for_a_person
+from openoutsend.machines.handlers import READ, STOP_REASON, Recheck, Reply, Wait, left_for_a_person
 
 DJANGO_BACKEND = "agentic_fsm.backends.django"
 
@@ -172,24 +173,28 @@ class MailMachine(Machine):
     def incoming(self, entity):
         """The message of *entity*'s waiting for this machine's answer, or ``None``.
 
-        Nobody on the suppression list is owed one, and a message a turn left for a
-        person waits for that person.
+        Nobody on the suppression list is owed one, a message a turn left for a person
+        waits for that person, and one a state's own handler read is not asked about.
         """
         if self.suppressed(entity):
             return None
         message = channel.incoming(self.name, self.key(entity))
         if message is None:
             return None
-        left = self._left_for_a_person(entity)
-        return channel.incoming(self.name, self.key(entity), left=left) if left else message
+        taken = self._not_the_models(entity)
+        return channel.incoming(self.name, self.key(entity), left=taken) if taken else message
 
-    def _left_for_a_person(self, entity) -> frozenset:
-        """The ids of the messages a turn of this machine left for a person, read from its log."""
-        return frozenset(
-            move.decision["answering"]
-            for move in self.history(self.key(entity))
-            if move.decision and left_for_a_person(move.decision) and move.decision.get("answering")
-        )
+    def _not_the_models(self, entity) -> frozenset:
+        """The ids of the messages this machine's log says are not the model's to answer:
+        each one a turn left for a person, and each one a state's own handler read (the
+        ``read`` its move logged)."""
+        taken = set()
+        for move in self.history(self.key(entity)):
+            decision = move.decision or {}
+            if left_for_a_person(decision) and decision.get("answering"):
+                taken.add(decision["answering"])
+            taken.update(decision.get(READ) or ())
+        return frozenset(taken)
 
     def owed_an_answer(self, entity) -> bool:
         """Whether *entity*'s address is owed an answer: a message of theirs, in any
@@ -237,6 +242,20 @@ class MailMachine(Machine):
         return channel.open_thread(
             self.name, self.key(entity), mailbox, to_address, subject, body,
             prompt=prompt, unsubscribe_url=self.unsubscribe_url(entity),
+        )
+
+    def deliver(self, entity, subject: str, body: str, *, mailbox, answers: bool = False):
+        """Send *entity* what they asked or paid for, in a thread of its own kept against
+        them; returns its row.
+
+        A delivery is never held: it goes to someone owed an answer, and to someone on
+        the suppression list, who asked for it all the same. It answers nothing they
+        wrote before it, so whoever was owed an answer still is; ``answers=True`` is for
+        the delivery that is itself the answer (what they wrote was the request).
+        """
+        return channel.open_thread(
+            self.name, self.key(entity), mailbox, self.address(entity), subject, body,
+            unsubscribe_url=self.unsubscribe_url(entity), answers=answers,
         )
 
     def answer(self, entity, body: str, *, prompt: str = ""):
