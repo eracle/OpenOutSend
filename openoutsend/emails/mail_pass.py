@@ -17,15 +17,11 @@ from __future__ import annotations
 
 import logging
 
-from openoutsend.core.config import takes_config
-
 logger = logging.getLogger(__name__)
 
 
-@takes_config
 def run_mail_pass() -> tuple[int, int, int]:
     """One full pass over every mailbox. Returns ``(mirrored, classified, projected)``.
-    Takes ``config=`` (``core/config.py``).
 
     A resend box has no mailbox to read. Its sync is the poll of what Resend received
     on the reply domain (``emails/resend_inbound.py``), counted as mirrored; beside it,

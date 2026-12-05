@@ -31,7 +31,7 @@ from __future__ import annotations
 import logging
 import os
 
-from openoutsend.core.config import LLM_ENV, MESSAGE_ENV, takes_config
+from openoutsend.core.config import LLM_ENV, MESSAGE_ENV
 from openoutsend.errors import OutsendError
 
 logger = logging.getLogger(__name__)
@@ -64,7 +64,6 @@ RESEND_ENV = {"address": "OUTSEND_MAILBOX_ADDRESS", "api_key": "OUTSEND_RESEND_A
 SIGNATURE_ENV = "OUTSEND_SIGNATURE"
 
 
-@takes_config
 def check_ready(*, agent_draft_active: bool = False) -> None:
     """Verify this run has everything a send needs, or stop naming what would give it.
 
@@ -76,7 +75,7 @@ def check_ready(*, agent_draft_active: bool = False) -> None:
     separately-keyed `AI_MODEL`, so an install running only that way is not asked for
     a key it will never spend.
 
-    ``config=`` (``core/config.py``) is what is checked; left out, `OUTSEND_*`.
+    What is checked is the config in force (``core/config.py``).
     """
     missing = [
         *_check_message(),

@@ -1,15 +1,11 @@
-"""The config a run is handed: from `OUTSEND_*`, or passed in as an object or a dict."""
+"""The config a run is handed: from `OUTSEND_*`, or passed in as an object or a dict,
+for the process (``setup``) or for a block (``configured``)."""
 from __future__ import annotations
 
 import pytest
 
-from openoutsend.core.config import (
-    ENV,
-    SiteConfig,
-    configured,
-    current,
-    takes_config,
-)
+import openoutsend
+from openoutsend.core.config import ENV, SiteConfig, configured, current, set_default
 from openoutsend.errors import OutsendError
 
 
@@ -109,33 +105,43 @@ class TestBuiltInCode:
 # ── The config in force ───────────────────────────────────────────
 
 
+@pytest.fixture
+def no_process_default():
+    """Each test starts, and leaves, with no config set for the process."""
+    set_default(None)
+    yield
+    set_default(None)
+
+
+@pytest.mark.usefixtures("no_process_default")
 class TestInForce:
     def test_with_nothing_handed_in_it_is_the_environment(self, clean_env):
         clean_env.setenv("OUTSEND_DAILY_CAP", "9")
         assert current().daily_cap == 9
 
-    def test_a_handed_in_config_wins_over_the_environment(self, clean_env):
+    def test_the_process_default_wins_over_the_environment(self, clean_env):
         clean_env.setenv("OUTSEND_DAILY_CAP", "9")
+        set_default({"daily_cap": 4})
+        assert current().daily_cap == 4
 
-        with configured({"daily_cap": 4}):
-            assert current().daily_cap == 4
+    def test_setup_makes_its_config_the_process_default(self, clean_env, db):
+        openoutsend.setup(migrate=False, config=SiteConfig(daily_cap=6))
+        assert current().daily_cap == 6
 
-        assert current().daily_cap == 9
+    def test_setup_without_a_config_keeps_the_one_in_force(self, clean_env, db):
+        set_default(SiteConfig(daily_cap=6))
+        openoutsend.setup(migrate=False)
+        assert current().daily_cap == 6
 
-    def test_none_changes_nothing(self, clean_env):
-        with configured(SiteConfig(daily_cap=4)), configured(None):
-            assert current().daily_cap == 4
+    def test_a_block_wins_over_the_process_default(self, clean_env):
+        set_default(SiteConfig(daily_cap=4))
 
-    def test_the_config_is_dropped_when_the_block_raises(self, clean_env):
+        with configured({"daily_cap": 2}):
+            assert current().daily_cap == 2
+
+        assert current().daily_cap == 4
+
+    def test_the_block_is_dropped_when_it_raises(self, clean_env):
         with pytest.raises(RuntimeError), configured(SiteConfig(daily_cap=4)):
             raise RuntimeError
         assert current().daily_cap == SiteConfig().daily_cap
-
-    def test_an_entry_point_runs_on_the_config_it_is_handed(self, clean_env):
-        @takes_config
-        def cap():
-            return current().daily_cap
-
-        assert cap(config=SiteConfig(daily_cap=2)) == 2
-        assert cap(config={"daily_cap": 5}) == 5
-        assert cap() == SiteConfig().daily_cap

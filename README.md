@@ -334,7 +334,7 @@ came across with the transport now assert against this side's own models.
 | `openoutsend/send_pass.py` | one pass — read, run out the waits, answer, send — and the line saying what held it |
 | `openoutsend/send_job.py` | `send N` — passes until the goal is open, waiting out the send clocks |
 | `openoutsend/first_run.py` | what `check` verifies — the message fields, the model, the operator, the mailbox |
-| `openoutsend/core/config.py` | `SiteConfig`, what a run sends with: handed in as `config=`, else read from `OUTSEND_*` on every call |
+| `openoutsend/core/config.py` | `SiteConfig`, what a run sends with: handed to `setup` or `configured`, else read from `OUTSEND_*` on every call |
 | `openoutsend/__main__.py` | the `outsend` console script |
 
 This repo carries no `roadmap/` of its own — open work for it lives in the `openoutreach-docs` repo,
@@ -355,23 +355,24 @@ never write a table name as a literal — ask the model (`Mailbox._meta.db_table
   OpenOutreach's wizard set the `OUTSEND_*` variables below. With no config handed in, that is
   what every read sees.
 - **Passed in.** A program that imports OpenOutSend builds the object (or a dict of its
-  fields) and hands it to the call it makes, and nothing is read from or written to
-  `os.environ`. That way one process can run two campaigns, each on its own config:
+  fields) and hands it to `setup`, and every call in the process runs on it. Nothing is read
+  from or written to `os.environ`. A block that must run on another config, such as a second
+  campaign's, runs inside `openoutsend.configured(...)`:
 
   ```python
   import openoutsend
   from openoutsend.core.config import SiteConfig
   from openoutsend.send_pass import run_send_pass
 
-  config = SiteConfig(ai_model="anthropic:claude-haiku-5-5", llm_api_key=key,
-                      product_docs=docs, campaign_target=target,
-                      enforce_warm_capacity=True, encryption_key=fernet_key)
-  openoutsend.setup(config=config)
-  run_send_pass(boxes=campaign_boxes, config=config)
+  mine = SiteConfig(ai_model="anthropic:claude-haiku-5-5", llm_api_key=key,
+                    product_docs=docs, campaign_target=target, encryption_key=fernet_key)
+  openoutsend.setup(config=mine)
+  run_send_pass(boxes=my_boxes)                 # on `mine`
+
+  with openoutsend.configured(client_config):   # on the client's, for this block only
+      run_send_pass(boxes=client_boxes)
   ```
 
-  `setup`, `check_ready`, `ingest`, `run_mail_pass` and `run_send_pass` take `config=`. Any
-  other call (a machine's handlers, `progress`) runs inside `with openoutsend.configured(config):`.
   The object checks itself when it is built: an unknown transport, a negative cap, a reply
   address with no `@` or a misspelled field raise right there, before any mail moves.
 

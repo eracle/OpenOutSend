@@ -1,17 +1,17 @@
 # openoutsend/core/config.py
 """What this run sends with: one object, handed in by the caller or read from `OUTSEND_*`.
 
-**Two ways in, one object.** A program that imports OpenOutSend passes a ``SiteConfig``
-(or a dict of its fields) to the call it makes — ``run_send_pass(config=...)``,
-``ingest(..., config=...)`` — or wraps any other work in ``configured(config)``. The
-`outsend` CLI, a timer and OpenOutreach's wizard set ``OUTSEND_*`` instead, and with no
-config handed in, that is what every read sees (``SiteConfig.from_env``). Inside, every
-read is ``current()``, so nothing below the entry point knows which way it came.
+**Two ways in, one object.** A program that imports OpenOutSend hands its ``SiteConfig``
+(or a dict of its fields) to ``openoutsend.setup(config=)``, and every call in the
+process runs on it; a block that must run on another — a second campaign's — runs inside
+``configured(other)``. The `outsend` CLI, a timer and OpenOutreach's wizard set
+``OUTSEND_*`` instead, and with no config handed in, that is what every read sees
+(``SiteConfig.from_env``). Inside, every read is ``current()``, so nothing below the
+entry point knows which way it came.
 
-**Handed in, never remembered.** There is no row and no singleton: a host that runs two
-campaigns builds two configs, and neither leaks into the other's call. What an operator
-types is not this program's to remember, and what makes that safe is
-`first_run.check_ready()`, which names every missing value before any mail moves.
+**Handed in, never remembered.** There is no row: what an operator types is not this
+program's to remember, and what makes that safe is `first_run.check_ready()`, which names
+every missing value before any mail moves.
 
 **What the pipeline *measures* still lives in the store** — the mailbox's spacing clock
 and its learned capacity, the transport log, suppression. The line is who produced the
@@ -21,7 +21,6 @@ value, not whether it is a secret: a box's password is in the store, encrypted
 from __future__ import annotations
 
 import dataclasses
-import functools
 import os
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -168,39 +167,31 @@ def _parsed(field, raw: str):
 
 # ── The config in force ───────────────────────────────────────────
 
+_process_default: SiteConfig | None = None
 _active: ContextVar[SiteConfig | None] = ContextVar("openoutsend_config", default=None)
 
 
 def current() -> SiteConfig:
-    """The config this call runs on: the one handed in (``configured``), else `OUTSEND_*`."""
-    return _active.get() or SiteConfig.from_env()
+    """The config this call runs on: the block's (``configured``), else the process's
+    (``set_default``), else `OUTSEND_*`."""
+    return _active.get() or _process_default or SiteConfig.from_env()
+
+
+def set_default(config: SiteConfig | Mapping | None) -> None:
+    """Make *config* what every call in this process runs on, outside a ``configured``
+    block. ``None`` goes back to `OUTSEND_*`. ``openoutsend.setup(config=)`` calls it."""
+    global _process_default
+    _process_default = None if config is None else SiteConfig.of(config)
 
 
 @contextmanager
-def configured(config: SiteConfig | Mapping | None) -> Iterator[None]:
-    """Run the block on *config* (a ``SiteConfig`` or a dict of its fields). ``None``
-    changes nothing: the block runs on whatever was in force."""
-    if config is None:
-        yield
-        return
+def configured(config: SiteConfig | Mapping) -> Iterator[None]:
+    """Run the block on *config* (a ``SiteConfig`` or a dict of its fields)."""
     token = _active.set(SiteConfig.of(config))
     try:
         yield
     finally:
         _active.reset(token)
-
-
-def takes_config(function):
-    """Give *function* a ``config=`` keyword (a ``SiteConfig`` or a dict of its fields)
-    and run it on that config; left out, on whatever is in force, `OUTSEND_*` by default.
-    What an entry point a host calls is marked with."""
-
-    @functools.wraps(function)
-    def run(*args, config: SiteConfig | Mapping | None = None, **kwargs):
-        with configured(config):
-            return function(*args, **kwargs)
-
-    return run
 
 
 def missing_llm_config(config: SiteConfig) -> list[str]:

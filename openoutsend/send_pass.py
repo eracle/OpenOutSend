@@ -47,7 +47,6 @@ import logging
 from dataclasses import dataclass
 
 from openoutsend.core.agent_draft import OFF, AgentDraft
-from openoutsend.core.config import takes_config
 from openoutsend.errors import DraftPending
 
 logger = logging.getLogger(__name__)
@@ -82,7 +81,6 @@ class PassResult:
         return self.failed == 0
 
 
-@takes_config
 def run_send_pass(prompt_line_name: str | None = None, narrate: bool = True,
                   agent_draft: AgentDraft = OFF, sequence: str | None = None,
                   boxes=None) -> PassResult:
@@ -93,9 +91,6 @@ def run_send_pass(prompt_line_name: str | None = None, narrate: bool = True,
     ``Mailbox`` queryset) holds its due steps to those boxes (``planner.py``). Reading
     the mail and holding the conversations are never narrowed: they are the install's,
     whichever sequence the thread began in, and an answer goes from its thread's box.
-
-    ``config=`` (a ``SiteConfig`` or a dict of its fields, ``core/config.py``) is what the
-    pass runs on: the campaign it writes for, the model, the clock. Left out, `OUTSEND_*`.
 
     ``prompt_line_name`` pins every prompt step in this pass to one move
     (``core/prompt_lines.py``); left unset, each draws its own at random, which is what

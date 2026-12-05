@@ -43,7 +43,6 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from openoutsend.core.config import takes_config
 from openoutsend.core.sequences import named
 from openoutsend.leads.lifecycle import machine_for
 from openoutsend.leads.models import Deal, Lead, Outcome
@@ -85,10 +84,8 @@ class IngestResult:
         return self.skipped == 0
 
 
-@takes_config
 def ingest(stream: IO[str], sequence: str = "cold") -> IngestResult:
-    """Read JSON Lines from *stream* into *sequence*. Returns what happened. Takes
-    ``config=`` (``core/config.py``).
+    """Read JSON Lines from *stream* into *sequence*. Returns what happened.
 
     Line by line, so a stream that stops halfway has already delivered every complete
     record before the break — which is the property JSON Lines was chosen for, and the
