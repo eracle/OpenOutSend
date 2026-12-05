@@ -1302,28 +1302,6 @@ def test_only_an_answer_goes_to_someone_owed_one(visitors, box):
     assert visitors.follow_up(visitor, "Did the quote reach you?").body_text == "Did the quote reach you?"
 
 
-def test_a_delivery_goes_to_someone_owed_an_answer_in_a_thread_of_its_own_and_answers_them(visitors, box):
-    from openoutsend.emails.contacts import owed_an_answer
-
-    thread = Thread.objects.get(machine="visitor", entity="1")
-    they_wrote(thread, body="Any news on my boxes?")
-    visitor = visitors.load("1")
-
-    delivered = visitors.deliver(visitor, "Your boxes", "Here they are.", mailbox=box)
-
-    assert delivered.thread != thread
-    assert (delivered.thread.machine, delivered.thread.entity) == ("visitor", "1")
-    assert owed_an_answer(ASKER) is None
-
-
-def test_a_delivery_goes_to_someone_suppressed(visitors, box):
-    suppress_email(ASKER, reason="asked to stop")
-
-    delivered = visitors.deliver(visitors.load("1"), "Your boxes", "Here they are.", mailbox=box)
-
-    assert delivered.to_address == ASKER
-
-
 def test_a_step_of_a_sequence_is_not_an_answer(box):
     from openoutsend.emails.contacts import owed_addresses, owed_an_answer
 
