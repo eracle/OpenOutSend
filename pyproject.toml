@@ -8,7 +8,7 @@ name = "openoutsend"
 # derived at publish time from this repo's commit count (`.github/workflows/deploy.yml`,
 # job `publish-pypi`), because every green push to `main` releases and PyPI version
 # numbers are single-use.
-version = "0.1.0"
+version = "1.0.0"
 description = "The sending half of OpenOutreach: reads qualified leads on stdin and mails them from your own box."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -64,9 +64,9 @@ dependencies = [
     "imapclient>=3,<4",
     "tenacity>=8,<10",
     # The deal machine (`leads/lifecycle.py`): a deal's state and the log of its moves
-    # are kept in the library's Django tables, in this store. 0.1.22 has the seam a
+    # are kept in the library's Django tables, in this store. 1.0 has the seam a
     # reply turn goes through (`Machine.handler_of`).
-    "agentic-fsm[django]>=0.1.22",
+    "agentic-fsm[django]>=1.0.23",
 ]
 
 [project.optional-dependencies]

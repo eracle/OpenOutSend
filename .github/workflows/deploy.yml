@@ -45,7 +45,7 @@ jobs:
         with:
           fetch-depth: 0 # the version is a commit count; a shallow clone cannot count
 
-      # `0.1.0` in pyproject.toml is the *base*: major and minor are declared there and
+      # The version in pyproject.toml is the *base*: major and minor are declared there and
       # bumped by hand when the change deserves it; the patch is how many commits this
       # repo has. Monotonic across a base bump (0.1.20 → 0.2.21), unique per commit, and
       # nothing has to be committed for it. The finder counts from its `v0.1.0` tag; this
