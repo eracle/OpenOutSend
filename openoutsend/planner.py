@@ -108,12 +108,14 @@ def waiting_to_open(sequence: str | None = None):
     )
 
 
-def conversations_waiting() -> list:
+def conversations_waiting(sequence: str | None = None) -> list:
     """Each open deal with a message waiting for its machine's answer, in whatever state
     it rests, oldest message first. None in an install that answers no replies.
 
-    Never narrowed to a sequence: whoever wrote in is answered in whichever pass reads
-    the mail.
+    ``sequence`` narrows it to that sequence's deals, as a pass narrowed to one does:
+    whether replies are answered is the config the pass runs on, so a pass configured to
+    answer its own sequence's replies never answers another's, which may be one the
+    install leaves for a person. With none named, every sequence's.
     """
     from openoutsend.core.conf import conversations
     from openoutsend.leads.models import Deal
@@ -122,7 +124,7 @@ def conversations_waiting() -> list:
         return []
     machine_of = machines()
     waiting = []
-    written_to = Deal.objects.open().filter(pk__in=_deals_written_in())
+    written_to = _scoped(Deal.objects.open(), sequence).filter(pk__in=_deals_written_in())
     for deal in written_to.select_related("lead", "mailbox", "thread"):
         message = machine_of(deal).incoming(deal)
         if message is not None:

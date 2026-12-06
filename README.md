@@ -226,7 +226,8 @@ outsend send --sequence after-a-demo                    # or in this one alone
   `"stop": true` ends the deal where it stands, with the outcome `stopped`.
 - **A pass sends every sequence**, cold among them, in one queue, longest due first, because they all
   spend the same boxes' cap, spacing and window, and **at most one message per address**. `--sequence
-  F` narrows a pass to `F`. Reading the mail and answering replies are never narrowed.
+  F` narrows a pass to `F`, its replies included: a reply in another sequence waits for a pass of
+  its own, on the config that says whether it is answered. Reading the mail is never narrowed.
 - **A folder can say how its replies are answered**, in one more file,
   `conversation[-<days>d].prompt.j2`: the prompt the model answers replies from, in any state,
   rendered like a step, and the working days of silence that close the deal after its last step.

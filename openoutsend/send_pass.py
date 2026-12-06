@@ -88,9 +88,10 @@ def run_send_pass(prompt_line_name: str | None = None, narrate: bool = True,
 
     The pass moves and sends every sequence in the install, cold among them, in one
     queue. ``sequence`` (a ``core/sequences.key``) narrows that to one, and ``boxes`` (a
-    ``Mailbox`` queryset) holds its due steps to those boxes (``planner.py``). Reading
-    the mail and holding the conversations are never narrowed: they are the install's,
-    whichever sequence the thread began in, and an answer goes from its thread's box.
+    ``Mailbox`` queryset) holds its due steps to those boxes (``planner.py``). A narrowed
+    pass answers only its sequence's replies, since whether replies are answered is the
+    config it runs on (``planner.conversations_waiting``). Reading the mail is never
+    narrowed: it is the install's, and an answer goes from its thread's box.
 
     ``prompt_line_name`` pins every prompt step in this pass to one move
     (``core/prompt_lines.py``); left unset, each draws its own at random, which is what
@@ -118,7 +119,7 @@ def run_send_pass(prompt_line_name: str | None = None, narrate: bool = True,
     with replies_held():
         _end_stopped(result, sequence)
         _run_out_waits(result, sequence)
-    reached = _converse(result, agent_draft)
+    reached = _converse(result, agent_draft, sequence)
     with replies_held():
         _send_due(result, sequence, reached, prompt_line_name, agent_draft, boxes)
     result.holding = _what_is_holding(sequence, boxes)
@@ -179,9 +180,10 @@ def _run_out_waits(result: PassResult, sequence: str | None) -> None:
 # ── The conversations ─────────────────────────────────────────────
 
 
-def _converse(result: PassResult, agent_draft: AgentDraft) -> set:
-    """Take a reply turn for every deal with a message waiting, in whatever state it
-    rests. Returns the lead ids whose message was taken up.
+def _converse(result: PassResult, agent_draft: AgentDraft, sequence: str | None) -> set:
+    """Take a reply turn for every deal of *sequence* (every sequence, when None) with a
+    message waiting, in whatever state it rests. Returns the lead ids whose message was
+    taken up.
 
     The waiting deals are listed before the loop rather than re-queried: one whose
     answer *fails* to send keeps its state, so asking again would hand back the same
@@ -196,10 +198,10 @@ def _converse(result: PassResult, agent_draft: AgentDraft) -> set:
     from openoutsend.planner import conversations_waiting, machines
 
     if agent_draft.active:
-        return _answer_drafted_reply(result, agent_draft)
+        return _answer_drafted_reply(result, agent_draft, sequence)
     machine_of = machines()
     reached = set()
-    for deal in conversations_waiting():
+    for deal in conversations_waiting(sequence):
         reached.add(deal.lead_id)
         move = _try(result, "answer", deal, machine_of(deal))
         if move is not None:
@@ -215,7 +217,8 @@ def _count_turn(result: PassResult, move) -> None:
         result.ended += 1
 
 
-def _answer_drafted_reply(result: PassResult, agent_draft: AgentDraft) -> set:
+def _answer_drafted_reply(result: PassResult, agent_draft: AgentDraft,
+                          sequence: str | None) -> set:
     """Send the answer already handed to the calling agent, or hand the oldest message over.
 
     The same one-draft-at-a-time contract as ``_send_agent_draft``, which it runs
@@ -234,9 +237,12 @@ def _answer_drafted_reply(result: PassResult, agent_draft: AgentDraft) -> set:
     from openoutsend.leads.states import is_sending
     from openoutsend.planner import conversations_waiting, machines
 
-    owed = conversations_waiting()
+    owed = conversations_waiting(sequence)
     reached = {deal.lead_id for deal in owed}
-    pending = PendingDraft.objects.select_related("deal__lead").first()
+    pending = PendingDraft.objects.select_related("deal__lead")
+    if sequence is not None:
+        pending = pending.filter(deal__sequence=sequence)
+    pending = pending.first()
     if pending is not None and not is_sending(pending.deal.state) \
             and pending.deal_id not in {deal.pk for deal in owed}:
         # Answered some other way since it was handed over (from the mailbox, by hand):
@@ -545,7 +551,7 @@ def _what_is_holding(sequence: str | None, boxes=None) -> str:
 
     pool = waiting_to_open(sequence)
     counts = (f"{pool.count()} waiting to be emailed · "
-              f"{len(conversations_waiting())} reply(ies) to answer")
+              f"{len(conversations_waiting(sequence))} reply(ies) to answer")
 
     mailboxes = pool_of(boxes)
     if not mailboxes.exists():

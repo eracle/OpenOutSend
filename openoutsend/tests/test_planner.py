@@ -213,6 +213,19 @@ def test_conversations_waiting_answers_the_oldest_reply_first():
     assert conversations_waiting() == [waited, fresh]
 
 
+def test_conversations_waiting_narrowed_to_a_sequence_leaves_another_sequences_reply(two_steps):
+    """A pass for one sequence, run on a config that answers replies, never answers a
+    reply in another sequence, which the install may leave for a person."""
+    box = maillog.mailbox()
+    other = _conversing(box)
+    ours = _in_thread(box, two_steps, awaiting(1), email="ours@acme.com")
+    maillog.inbound(box, thread=other.thread, sent_at=timezone.now() - timedelta(hours=1))
+    maillog.inbound(box, thread=ours.thread)
+
+    assert conversations_waiting(ours.sequence) == [ours]
+    assert conversations_waiting() == [other, ours]
+
+
 # ── One queue, longest due first ──────────────────────────────────
 #
 # Friday 2026-10-09 at noon. A deal is due from the moment it came to rest in its

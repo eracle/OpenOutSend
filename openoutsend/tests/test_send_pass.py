@@ -289,8 +289,9 @@ def test_a_conversation_gone_quiet_is_closed_and_counted(steps):
     assert steps.order == ["read", "measure"]
 
 
-def test_a_pass_narrowed_to_a_sequence_still_answers_every_conversation(steps, two_steps):
-    """Whoever wrote in is answered in whichever pass reads the mail; only the sends are narrowed."""
+def test_a_pass_narrowed_to_a_sequence_answers_only_its_own_conversations(steps, two_steps):
+    """Another sequence's reply waits for a pass of its own, on the config that says
+    whether it is answered; the narrowed pass reads it and leaves it."""
     box = maillog.mailbox()
     _replied(box)
     _waiting("other@acme.com")
@@ -298,8 +299,13 @@ def test_a_pass_narrowed_to_a_sequence_still_answers_every_conversation(steps, t
     with _free(box):
         result = run_send_pass(sequence=two_steps)
 
-    assert (result.answered, result.opened) == (1, 0)
-    assert steps.order == ["read", "measure", "answer"]
+    assert (result.answered, result.opened) == (0, 0)
+    assert "answer" not in steps.order
+
+    with _free(box):
+        result = run_send_pass()
+
+    assert result.answered == 1
 
 
 def test_a_lead_answered_this_pass_is_sent_no_step_besides_it(steps, two_steps):
