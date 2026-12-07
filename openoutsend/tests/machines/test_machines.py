@@ -32,7 +32,7 @@ HOW_TO_REMIND = "Ask once more which country they sell in."
 
 FILES = {
     "reply.j2": HOW_TO_ANSWER,
-    "2-asking.email.j2": f"{{# Due its question #}}\nSubject: One question\n\n{QUESTION}",
+    "2-asking.txt.j2": f"{{# Due its question #}}\nSubject: One question\n\n{QUESTION}",
     "3-reminding-4d.prompt.j2": f"{{# Asked, not reminded yet #}}\n{HOW_TO_REMIND}",
 }
 
@@ -286,7 +286,7 @@ def test_each_file_is_a_state_named_by_it_and_described_by_its_comment(requests)
 
     assert list(states) == ["received", "held", "closing", "accepted", "dropped", "asking", "reminding"]
     assert (states["asking"].description, states["asking"].tags) == ("Due its question", ("email",))
-    assert states["asking"].handler == "reply, then 2-asking.email.j2"
+    assert states["asking"].handler == "reply, then 2-asking.txt.j2"
     assert states["held"].tags == ()
 
 
@@ -312,12 +312,12 @@ def test_an_email_is_sent_and_moves_the_entity_to_the_next_state(requests, box, 
     (move,) = requests.progress(1)
 
     assert (move.from_state, move.to_state, move.decided_by) == ("asking", "reminding", "code")
-    assert move.decision == {"to": "reminding", "message": QUESTION, "file": "2-asking.email.j2"}
+    assert move.decision == {"to": "reminding", "message": QUESTION, "file": "2-asking.txt.j2"}
     (email,) = sent()
     assert (email.to_address, email.subject, email.body_text) == (ASKER, "One question", QUESTION)
     assert (email.thread.machine, email.thread.entity, email.mailbox) == ("request", "1", box)
     assert (email.step, email.sequence, email.prompt) == (2, "request", "")
-    assert email.prompt_path.endswith("/2-asking.email.j2")
+    assert email.prompt_path.endswith("/2-asking.txt.j2")
 
 
 def test_a_send_that_raises_writes_no_move_and_leaves_no_thread(requests, nothing_leaves_the_machine):
@@ -332,7 +332,7 @@ def test_a_send_that_raises_writes_no_move_and_leaves_no_thread(requests, nothin
 
 
 def test_an_email_names_the_persons_variables_and_a_missing_one_stops_it(make, table):
-    requests = make({"2-asking.email.j2": "{# a #}\nSubject: {{ product }}\n\nWhere do you sell {{ product }}?"})
+    requests = make({"2-asking.txt.j2": "{# a #}\nSubject: {{ product }}\n\nWhere do you sell {{ product }}?"})
     due_its_question(requests)
 
     with pytest.raises(SequenceError, match="product"):
@@ -344,10 +344,10 @@ def test_an_email_names_the_persons_variables_and_a_missing_one_stops_it(make, t
 
 
 def test_an_email_that_opens_a_thread_needs_a_subject(make):
-    requests = make({"2-asking.email.j2": "{# a #}\nWhich country?"})
+    requests = make({"2-asking.txt.j2": "{# a #}\nWhich country?"})
     due_its_question(requests)
 
-    with pytest.raises(OutsendError, match=r"2-asking\.email\.j2: opens a thread with request:1"):
+    with pytest.raises(OutsendError, match=r"2-asking\.txt\.j2: opens a thread with request:1"):
         requests.fire(1)
 
     assert requests.state_of(1) is requests.states.asking
@@ -528,7 +528,7 @@ def test_a_state_only_a_condition_leads_to_is_never_offered_to_the_model(make):
 
 
 def test_a_state_left_only_on_a_reply_or_a_condition_rests_with_no_handler(table, tmp_path, box):
-    folder = Folder(write_folder(tmp_path / "rest", {"0-hello.email.j2": "Subject: Hi\n\nHello.", "reply.j2": "Answer."}))
+    folder = Folder(write_folder(tmp_path / "rest", {"0-hello.txt.j2": "Subject: Hi\n\nHello.", "reply.j2": "Answer."}))
     states = folder.states("Rest", quiet=State("Nothing more is sent"), gone=FinalState("Gone"))
     machine = MailMachine(
         states, [(states.hello, states.quiet), (states.quiet, states.gone, withdrew)],
@@ -1272,7 +1272,7 @@ def test_no_prompt_is_passed_through_code(make):
 
 
 def test_an_emails_state_has_exactly_one_edge_for_its_email_to_take(make):
-    with pytest.raises(MachineError, match=r"asking sends 2-asking\.email\.j2 and has 2 edges with no condition"):
+    with pytest.raises(MachineError, match=r"asking sends 2-asking\.txt\.j2 and has 2 edges with no condition"):
         make(edges=[("asking", "dropped")])
 
     make(edges=[("asking", "dropped", withdrew)])

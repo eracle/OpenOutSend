@@ -176,7 +176,7 @@ message waits for an answer. Nothing nudges between steps: a second touch is a s
 
 **Nobody owed an answer is sent anything else.** A lead with a message of theirs unanswered, in any
 sequence, gets no step until they have their answer: the model's, or a person's in an install that
-answers none. A step sent as written (`.email.j2`) is skipped for a lead who has written in the
+answers none. A step sent as written (`.txt.j2`) is skipped for a lead who has written in the
 deal's thread, since the script was written for someone silent; a step written from a prompt still
 goes, because the model reads the conversation.
 
@@ -222,7 +222,7 @@ outsend send --sequence after-a-demo                    # or in this one alone
 - **Each step opens with a comment**, `{# … #}`, that says where the lead is when it is due. It is
   required, and never sent or shown to the model.
 - **The kind says whether a model writes it.** A `.prompt.j2` is instructions: the model reads it with
-  the whole history and writes the email. An `.email.j2` is the email itself, sent as written with no
+  the whole history and writes the email. A `.txt.j2` is the email's own text, sent as written with no
   model call — for a step with nothing about the reader to write from. After its comment, any step may
   start with `Subject: …` and a blank line: the subject it goes under when it opens the thread, unused
   otherwise. A first step sent as written needs one; a prompt without one has the model write it.

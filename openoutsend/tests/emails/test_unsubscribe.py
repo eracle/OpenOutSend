@@ -214,9 +214,9 @@ def _reply(body, uid=7):
 def three_steps(tmp_path):
     """A sequence of three emails, so a deal can be answered between its steps."""
     return sequence_folder(tmp_path, "launch", {
-        "0-first.email.j2": "Subject: Hi\n\nFirst.\n",
-        "1-second-2d.email.j2": "Second.\n",
-        "2-third-3d.email.j2": "Third.\n",
+        "0-first.txt.j2": "Subject: Hi\n\nFirst.\n",
+        "1-second-2d.txt.j2": "Second.\n",
+        "2-third-3d.txt.j2": "Third.\n",
     })
 
 

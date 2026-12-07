@@ -27,9 +27,9 @@ from openoutsend.tests.factories import DealFactory, LeadFactory, put_in_state, 
 pytestmark = pytest.mark.django_db
 
 STEPS = {
-    "0-hello-2d.email.j2": "Subject: Your ten leads\n\nHi {{ first_name }}, they are ready.",
-    "1-nudge-3d.email.j2": "Did they fit, {{ first_name }}?",
-    "2-last-5d.email.j2": "Last note, {{ first_name }}.",
+    "0-hello-2d.txt.j2": "Subject: Your ten leads\n\nHi {{ first_name }}, they are ready.",
+    "1-nudge-3d.txt.j2": "Did they fit, {{ first_name }}?",
+    "2-last-5d.txt.j2": "Last note, {{ first_name }}.",
 }
 
 ONE_STEP = {"0-a.prompt.j2": "Write."}
@@ -534,7 +534,7 @@ def test_the_machine_is_built_once_per_folder_as_it_reads_now(tmp_path, relaunch
     before = machine_for(sequences.named(relaunch))
     assert machine_for(sequences.named(relaunch)) is before
 
-    write_folder(tmp_path / "relaunch", {"3-more-1d.email.j2": "One more."})
+    write_folder(tmp_path / "relaunch", {"3-more-1d.txt.j2": "One more."})
     after = machine_for(sequences.named(relaunch))
 
     assert after is not before

@@ -49,7 +49,7 @@ class TestLoading:
 
     def test_prompt_and_email_steps_mix_in_one_sequence(self, tmp_path):
         sequence = load(write_folder(tmp_path, {
-            "0-a.email.j2": OPENER, "1-b-2d.prompt.j2": "Write again."}), "s")
+            "0-a.txt.j2": OPENER, "1-b-2d.prompt.j2": "Write again."}), "s")
 
         assert [step.is_email for step in sequence.steps] == [True, False]
 
@@ -64,7 +64,7 @@ class TestLoading:
         ({"0-a.prompt.j2": "x", "1-b-0d.prompt.j2": "y"}, "needs a delay"),
         ({"0-a.prompt.j2": "{# a #}{% if %}"}, r"0-a\.prompt\.j2:1"),
         ({"0-a.prompt.j2": '{% include "_gone.j2" %}'}, r"includes '_gone\.j2', which is not there"),
-        ({"0-a.email.j2": "Hi,\n\nNo subject."}, "starts with a Subject: line"),
+        ({"0-a.txt.j2": "Hi,\n\nNo subject."}, "starts with a Subject: line"),
     ])
     def test_a_malformed_folder_fails_naming_the_file(self, tmp_path, files, complaint):
         with pytest.raises(SequenceError, match=complaint):
@@ -79,7 +79,7 @@ class TestLoading:
 
     @pytest.mark.parametrize("old, new", [
         ("E0-hello.prompt.j2", "0-hello.prompt.j2"),
-        ("E1-4d-what-it-looks-like.email.j2", "1-what_it_looks_like-4d.email.j2"),
+        ("E1-4d-what-it-looks-like.email.j2", "1-what_it_looks_like-4d.txt.j2"),
         ("conversation.prompt.j2", "reply.j2"),
         ("conversation-7d.prompt.j2", "reply-7d.j2"),
     ])
@@ -101,7 +101,7 @@ class TestLoading:
 
     def test_where_the_transitions_are_code_numbers_may_repeat_and_skip(self, tmp_path):
         folder = write_folder(tmp_path, {
-            "3-b-2d.prompt.j2": "x", "4-d.email.j2": "No subject.", "4-c.prompt.j2": "y"})
+            "3-b-2d.prompt.j2": "x", "4-d.txt.j2": "No subject.", "4-c.prompt.j2": "y"})
 
         assert [step.name for step in read(folder, "s").steps] == ["b", "c", "d"]
         with pytest.raises(SequenceError, match="step 0 is missing"):
@@ -144,7 +144,7 @@ class TestRendering:
 
 class TestEmailSteps:
     def test_an_opener_splits_into_its_subject_and_body(self, tmp_path):
-        step = load(write_folder(tmp_path, {"0-a.email.j2": OPENER}), "s").first
+        step = load(write_folder(tmp_path, {"0-a.txt.j2": OPENER}), "s").first
 
         subject, body = step.opening(unsubscribe_url="https://x/u/1")
 
@@ -153,19 +153,19 @@ class TestEmailSteps:
 
     def test_a_later_step_may_have_no_subject(self, tmp_path):
         step = load(write_folder(tmp_path, {
-            "0-a.email.j2": OPENER, "1-b-2d.email.j2": "Hi again,\n\n{{ unsubscribe_url }}"}), "s").step(1)
+            "0-a.txt.j2": OPENER, "1-b-2d.txt.j2": "Hi again,\n\n{{ unsubscribe_url }}"}), "s").step(1)
 
         assert step.written(unsubscribe_url="u") == ("", "Hi again,\n\nu")
 
     def test_a_later_step_opening_a_thread_needs_a_subject(self, tmp_path):
         step = load(write_folder(tmp_path, {
-            "0-a.prompt.j2": "x", "1-b-2d.email.j2": "Hi again."}), "s").step(1)
+            "0-a.prompt.j2": "x", "1-b-2d.txt.j2": "Hi again."}), "s").step(1)
 
         with pytest.raises(SequenceError, match="needs a Subject: line"):
             step.opening()
 
     def test_an_email_never_draws_a_prompt_line(self, tmp_path):
-        folder = write_folder(tmp_path, {"0-a.email.j2": "Subject: s\n\n{{ prompt_line }}"})
+        folder = write_folder(tmp_path, {"0-a.txt.j2": "Subject: s\n\n{{ prompt_line }}"})
 
         assert not load(folder, "s").first.uses_prompt_line
 

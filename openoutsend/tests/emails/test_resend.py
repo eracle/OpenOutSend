@@ -264,7 +264,7 @@ def two_sequences(tmp_path):
     from openoutsend.tests.factories import sequence_folder
 
     for name in ("relaunch", "sample-to-order"):
-        sequence_folder(tmp_path, name, {"0-first.email.j2": "Subject: Hi\n\nHello.\n"})
+        sequence_folder(tmp_path, name, {"0-first.txt.j2": "Subject: Hi\n\nHello.\n"})
 
 
 @pytest.mark.django_db

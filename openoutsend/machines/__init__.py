@@ -5,7 +5,7 @@ are states, each an email that goes and moves them on, `Wait`, which rests for a
     emails/request/
       reply.j2                        how whoever writes is answered, in any state
       1-which_country.prompt.j2       asked at once; the model writes it
-      2-still_there-4d.email.j2       four days later, sent as written
+      2-still_there-4d.txt.j2         four days later, sent as written
 
     from datetime import timedelta
     from agentic_fsm import FinalState, InitialState, State

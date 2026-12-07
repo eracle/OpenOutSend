@@ -408,8 +408,8 @@ def test_the_example_sends_its_three_steps_from_the_piped_fields(site_config):
 
 
 EMAILS = {
-    "0-ten_free.email.j2": "{# R1 #}\nSubject: Ten leads, free\n\nHi,\n\nTen free, {{ product }}.",
-    "1-what_it_looks_like-4d.email.j2": "Hi again,\n\nHere is one for {{ product }}.",
+    "0-ten_free.txt.j2": "{# R1 #}\nSubject: Ten leads, free\n\nHi,\n\nTen free, {{ product }}.",
+    "1-what_it_looks_like-4d.txt.j2": "Hi again,\n\nHere is one for {{ product }}.",
 }
 
 

@@ -298,7 +298,7 @@ def test_a_pass_narrowed_to_a_sequence_queues_only_its_deals(site_config, two_st
 
 def test_an_agent_drafting_pass_queues_no_step_written_from_a_prompt(site_config, tmp_path):
     """A prompt step is the calling agent's to write; an email step has nothing to draft."""
-    as_written = sequence_folder(tmp_path, "as-written", {"0-hello.email.j2": "Subject: Hello\n\nHi."})
+    as_written = sequence_folder(tmp_path, "as-written", {"0-hello.txt.j2": "Subject: Hello\n\nHi."})
     maillog.mailbox(daily_limit=50)
     _opener_due_since("2026-10-05T09:00:00+00:00")
     written = _due(email="written@acme.com", sequence=as_written)

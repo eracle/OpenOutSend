@@ -29,7 +29,7 @@ pytestmark = pytest.mark.django_db
 
 LEAD = "asha@example.com"
 OPENER = "Which of the ten leads was wrong?"
-STEP = {"0-a.email.j2": "Subject: Your ten leads\n\nThey are ready."}
+STEP = {"0-a.txt.j2": "Subject: Your ten leads\n\nThey are ready."}
 OWN_PROMPT = "Answer {{ first_name }} about {{ product }}. End it once they name a country."
 
 

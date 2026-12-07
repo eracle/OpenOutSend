@@ -17,7 +17,7 @@ awaiting_E<k>  ── the step's day comes ──▶  sending_E<k>  ── a box
                                     send_step(deal, step, plan)
                                       ← emails/steps/send.py
                                                  │
-                          .email.j2: sent as written, no model call
+                          .txt.j2: sent as written, no model call
                           .prompt.j2: write_email(deal, prompt, opener=)
                             ← core/agents/outreach.py
                             system: frame.j2
@@ -37,11 +37,11 @@ awaiting_E<k>  ── the step's day comes ──▶  sending_E<k>  ── a box
 
 `send_pass.py` runs out the waits, takes a turn for every deal with a message waiting, then sends the due steps as one queue, longest due first (`planner.sends_due`). An answer is exempt from the daily cap, the spacing and the sending window. Every step shares one budget, except that a Resend box's daily cap is spent per sequence. The turns are taken in that one part of the pass (`leads/conversing.replies_held` holds them everywhere else), so moving the waits and sending the steps never calls the model for a reply.
 
-**A reply holds the steps until it is answered.** Nobody with a message of theirs about the product unanswered, in any sequence or machine, is sent a step (`emails/contacts.owed_an_answer`). Once answered, the deal goes on: an answer is a move, so the next step falls due its days after it. A step sent as written (`.email.j2`) is skipped for a lead who has written in the deal's thread, and a step written from a prompt still goes. The opt-out in the footer's own word (`stop`) is honoured by code when the mail pass reads it (`emails/project.py`); any other wording is the turn's `stop`.
+**A reply holds the steps until it is answered.** Nobody with a message of theirs about the product unanswered, in any sequence or machine, is sent a step (`emails/contacts.owed_an_answer`). Once answered, the deal goes on: an answer is a move, so the next step falls due its days after it. A step sent as written (`.txt.j2`) is skipped for a lead who has written in the deal's thread, and a step written from a prompt still goes. The opt-out in the footer's own word (`stop`) is honoured by code when the mail pass reads it (`emails/project.py`); any other wording is the turn's `stop`.
 
 ## The prompts
 
-- **A sequence step**: a step file (`core/sequences.py`). An `.email.j2` step never reaches the model: it is sent as written. Cold's only step is `sequences/cold/0-opener.prompt.j2`, which carries the cold rules (75 words, no link, no meeting request, sourced claims only) and draws the move from the prompt-line pool with `{{ prompt_line }}`.
+- **A sequence step**: a step file (`core/sequences.py`). A `.txt.j2` step never reaches the model: it is sent as written. Cold's only step is `sequences/cold/0-opener.prompt.j2`, which carries the cold rules (75 words, no link, no meeting request, sourced claims only) and draws the move from the prompt-line pool with `{{ prompt_line }}`.
 - **A reply's turn**: the folder's own `reply[-<days>d].j2`, rendered with the deal's fields. A folder without one gets the built-in `core/templates/prompts/deal_reply.j2`, which says when a deal ends and with which outcome. `<days>d` is how many business days of silence close the deal after its last step; without it, `CONVERSATION_CLOSES_AFTER_BUSINESS_DAYS`.
 
 **The rules live in the prompts.** Both are written inside the frame, the system prompt of every call, which carries the rules every message shares: the Mom Test strategy in two modes, Discovery (the default, and where the model stays) and Pitching (only on an explicit pull), what the writer can do and must never claim, and how a message reads (short, as on LinkedIn, with one genuine thing from the past with this person, or nothing). What one message is for sits in its own prompt, and so does cold's word ceiling. There is no validation of content after the fact and no retry; a draft is sent as written.

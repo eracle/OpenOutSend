@@ -11,7 +11,7 @@ reads::
 - ``<days>d`` is how long after their last move the email is due, in business days
   (``core/business_time.py``). No segment means at once.
 - ``<kind>`` is what the file renders to, and so whether a model is called: ``prompt`` is
-  instructions the model writes the email from, ``email`` is the email itself, sent as
+  instructions the model writes the email from, ``txt`` is the email's own text, sent as
   written.
 - ``<number>`` is how many moves from the start the email is. Where the transitions are
   code it is for the person reading the folder, and may repeat. A **sequence**, a folder
@@ -74,7 +74,7 @@ SHIPPED_DIR = Path(__file__).resolve().parent.parent / "sequences"
 COLD = "cold"
 
 PROMPT = "prompt"
-EMAIL = "email"
+TEXT = "txt"
 
 FRAME = "frame.j2"
 # What a folder's files name the library's own prompts under.
@@ -82,7 +82,7 @@ LIBRARY = "outsend"
 
 NAME = r"[a-z][a-z0-9_]*"
 STEP_FILE = re.compile(
-    rf"^(?P<number>\d+)-(?P<name>{NAME})(?:-(?P<days>\d+)d)?\.(?P<kind>prompt|email)\.j2$")
+    rf"^(?P<number>\d+)-(?P<name>{NAME})(?:-(?P<days>\d+)d)?\.(?P<kind>{PROMPT}|{TEXT})\.j2$")
 REPLY_FILE = re.compile(r"^reply(?:-(?P<days>\d+)d)?\.j2$")
 STATE_REPLY_FILE = re.compile(rf"^(?P<state>{NAME})\.reply\.j2$")
 PARTIAL_FILE = re.compile(r"^_.+\.j2$")
@@ -176,7 +176,7 @@ class Step:
     @property
     def is_email(self) -> bool:
         """Whether the file is the email itself, sent as written with no model call."""
-        return self.kind == EMAIL
+        return self.kind == TEXT
 
     @property
     def uses_prompt_line(self) -> bool:
@@ -270,7 +270,7 @@ def read(directory: Path, name: str) -> Sequence:
     steps = [_step(path, templates) for path in paths if STEP_FILE.match(path.name)]
     if not steps:
         raise SequenceError(f"{directory}: no step files (expected 0-<name>.prompt.j2 "
-                            f"or 0-<name>.email.j2)")
+                            f"or 0-<name>.txt.j2)")
     _check_one_state_each(steps)
     return Sequence(
         name=name,
@@ -407,7 +407,7 @@ def _check_name(path: Path) -> None:
     if path.name != FRAME and not any(pattern.match(path.name) for pattern in patterns):
         raise SequenceError(
             f"{path}: not a file name of a sequence folder (expected <number>-<name>[-<days>d].prompt.j2 or "
-            f".email.j2, the name in lowercase letters, digits and underscores; reply[-<days>d].j2; "
+            f".txt.j2, the name in lowercase letters, digits and underscores; reply[-<days>d].j2; "
             f"<state>.reply.j2; {FRAME}; or _<name>.j2)")
 
 
@@ -420,7 +420,8 @@ def _new_name(name: str) -> str | None:
         return None
     state = re.sub(r"[^a-z0-9]+", "_", step["name"].lower()).strip("_")
     days = f"-{step['days']}d" if step["days"] else ""
-    return f"{step['number']}-{state}{days}.{step['kind']}.j2"
+    kind = PROMPT if step["kind"] == PROMPT else TEXT
+    return f"{step['number']}-{state}{days}.{kind}.j2"
 
 
 def _check_includes(path: Path, templates: Templates) -> None:
