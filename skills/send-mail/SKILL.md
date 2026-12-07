@@ -95,7 +95,7 @@ inverted, so prefer `all` to typing a count that goes stale as you type it.
 the deal is over, outcome `sent`, unless the install holds conversations (`OUTSEND_CONVERSATIONS=on`):
 then it rests in its conversation, where a reply is answered, one that arrived during the steps
 included. Five working days of silence close it as `unresponsive` (Monday–Friday, or every day with
-`OUTSEND_ENFORCE_WEEKEND_PAUSE=off`); a folder's own `conversation-<days>d.prompt.j2` sets another
+`OUTSEND_ENFORCE_WEEKEND_PAUSE=off`); a folder's own `reply-<days>d.j2` sets another
 gap and the prompt replies are answered from. Nothing nudges between steps: a second touch is a
 second step file. A reply that says `stop` suppresses the address on any step, with no model asked.
 
@@ -114,10 +114,10 @@ outsend --json send --agent-draft
 It exits non-zero with `draft_pending`. Under `--json` the error object on stderr carries the deal's
 own fields and what to write: `{"error": {"type": "draft_pending", "lead_id", "full_name", "title",
 "company", "profile_text", "step", "subject", "prompt"}}` — `prompt` is the step file rendered for
-this deal, exactly what `AI_MODEL` would have been asked, and `subject` is the thread's for a later
-step. Write what the prompt asks, then re-run the **same command** with your answer attached — a
-subject and body for an opener, a body alone for a later step, which goes in the opener's thread
-under its subject:
+this deal, exactly what `AI_MODEL` would have been asked, and `subject` is what the email goes under
+when that is already set: the thread's for a later step, the file's own `Subject:` line for an opener
+that has one. Write what the prompt asks, then re-run the **same command** with your answer attached —
+a body alone when `subject` is set, a subject and body when it is empty:
 
 ```bash
 outsend send --agent-draft --subject "Quick one" --body "Saw you're hiring for platform roles..."
@@ -143,8 +143,8 @@ operator, who ends it with `agfsm fire deal-<sequence>:<id> --answer '{"to":
 **Don't pass `--agent-draft` unless you intend to answer every `draft_pending` it raises** — a bare
 `outsend send` uses `AI_MODEL` and writes every opener and step itself, which is the right default for
 a run nobody is driving turn-by-turn. `--subject` without `--body`, or either without
-`--agent-draft`, is refused before any mail moves; an opener answered without `--subject` is refused
-before it is kept.
+`--agent-draft`, is refused before any mail moves; an opener whose `subject` is empty, answered without
+`--subject`, is refused before it is kept.
 
 ## Reading the output
 

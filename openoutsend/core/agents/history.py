@@ -7,9 +7,9 @@ one of theirs, oldest first. The prompt for the message being written comes afte
 and the instructions it is written under are the system prompt of that one call::
 
     user        Every email with them so far, oldest first.
-    assistant   the E0 email, as sent
+    assistant   the first email, as sent
     user        [no reply for 3 business days]
-    assistant   the E1 email, as sent
+    assistant   the second email, as sent
     user        their reply
     user        the prompt for this message
 

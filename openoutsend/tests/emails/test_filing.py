@@ -50,7 +50,7 @@ def _deal(box, *, lead=None, sequence="cold", created_at=None, state=CLOSING):
 def sample_to_order(tmp_path):
     """A second sequence the same lead is enrolled in."""
     return sequence_folder(tmp_path, "sample-to-order", {
-        "E0-sample.email.j2": "Subject: Ten leads\n\nHere they are.\n"})
+        "0-sample.email.j2": "Subject: Ten leads\n\nHere they are.\n"})
 
 
 def _received(box, *rows) -> Message:

@@ -54,6 +54,7 @@ send's row, the deal and the move commit together.
 from __future__ import annotations
 
 import types
+from dataclasses import replace
 from functools import lru_cache
 
 from agentic_fsm import FinalState, InitialState, Handler, State, States
@@ -87,34 +88,19 @@ def machine_for(sequence):
 
 @lru_cache(maxsize=64)
 def _machine(sequence, converses: bool):
-    from openoutsend.core.agents.outreach import deal_profile, deal_variables
-    from openoutsend.machines import MailMachine
+    from openoutsend.core.sequences import BUILT_IN_REPLY
+    from openoutsend.leads.conversing import DealTurn, record_turn
+    from openoutsend.leads.person import DealPerson
+    from openoutsend.machines import Folder, MailMachine, Reply
 
     states = _states(sequence, converses)
     return MailMachine(
         states, _edges(sequence, states, converses),
         load=load_deal,
-        address=lambda deal: deal.lead.email,
-        unsubscribe_url=_unsubscribe_url,
-        variables=deal_variables,
-        profile=deal_profile,
-        reply=_reply(sequence) if converses else None,
+        person=DealPerson,
+        folder=Folder(replace(sequence, reply=sequence.reply or BUILT_IN_REPLY)),
+        reply=Reply(schema=DealTurn, effect=record_turn) if converses else None,
         name=machine_name(sequence.name),
-    )
-
-
-def _reply(sequence):
-    """How a folder's deals are answered: from its conversation prompt, in any state,
-    ending the deal with an outcome when the turn says so."""
-    from openoutsend.leads import conversing
-    from openoutsend.machines import Reply
-
-    return Reply(
-        prompt=lambda deal: conversing.prompt_for(deal, sequence),
-        ends=(COMPLETED,),
-        schema=conversing.DealTurn,
-        effect=conversing.record_turn,
-        when=conversing.takes_replies,
     )
 
 
@@ -141,19 +127,13 @@ def load_deal(deal_id: str):
     return Deal.objects.select_related("lead", "mailbox", "thread").get(pk=deal_id)
 
 
-def _unsubscribe_url(deal) -> str:
-    from openoutsend.emails.steps.send import unsubscribe_url
-
-    return unsubscribe_url(deal)
-
-
 # ── When a step is due ──
 
 
 def opening_step(deal, sequence) -> tuple | None:
     """The step a deal not yet written to opens with, and when it is due — or ``None``.
 
-    ``E0`` is due its days after ``start_at``, and each later step its days after the
+    Step 0 is due its days after ``start_at``, and each later step its days after the
     one before. A step already more than ``GRACE_DAYS`` overdue when the deal was
     enrolled is skipped (``core/conf.py`` says why), and the next counts from when the
     skipped one was due, so skipping never pushes the rest of the sequence later.
@@ -198,7 +178,7 @@ def _quiet_until(sequence):
     """When a deal whose last move was at *entered_at* closes for silence."""
     from openoutsend.core.conf import CONVERSATION_CLOSES_AFTER_BUSINESS_DAYS
 
-    own = sequence.conversation
+    own = sequence.reply
     days = own.days if own and own.days else CONVERSATION_CLOSES_AFTER_BUSINESS_DAYS
 
     def closes_at(deal, entered_at):
@@ -390,7 +370,10 @@ def _states(sequence, converses: bool) -> type[States]:
 
 
 def _edges(sequence, states, converses: bool) -> list:
-    """The folder's graph: where each state's handler may send a deal."""
+    """The folder's graph: where each state's handler may send a deal, and, where replies
+    are answered, the end a reply's turn may choose from any state."""
+    from openoutsend.machines import ON_REPLY
+
     steps = sequence.steps
     completed = states(COMPLETED)
     still_open = tuple(state for state in states if state is not completed)
@@ -405,4 +388,6 @@ def _edges(sequence, states, converses: bool) -> list:
             edges.append((due, states(CLOSING)))
     edges += [(states(awaiting(0)), states(awaiting(step.number))) for step in steps[1:]]
     edges.append((still_open, completed))
+    if converses:
+        edges.append((still_open, completed, ON_REPLY))
     return edges

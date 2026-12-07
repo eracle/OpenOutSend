@@ -1,28 +1,29 @@
 """The frame every message is written inside, and the Jinja plumbing that renders it.
 
-The frame (``frame.j2``) is the system prompt of every call that writes to a person: a
-step of a sequence, a turn of a conversation, a follow-up, in any machine. It is a
-template, rendered fresh for each call from two sets of variables:
+The frame (``frame.j2``) is the system prompt of every call that writes to a person: an
+email written from a file, or a reply's turn, in any machine. It is a template, rendered
+fresh for each call from two sets of variables:
 
 - **What the library knows about anybody it writes to**, read off the store by their
   address: who is writing, today's date, the facts about them (``emails/facts.py``), how
   many days ago we last wrote and how many of our emails in a row went unanswered
   (``emails/contacts.timeline``).
-- **What the machine adds for its entity** (``MailMachine(variables=)``): a function
-  of the entity, called at each render and never stored. A deal's are the install's
-  product, campaign and booking link (``core/agents/outreach.deal_variables``). They are
-  not facts about the person and never enter the list.
+- **What the machine says about the person** (``machines.Person.variables``), read at each
+  render and never stored. A deal's are the lead's fields, what its line was piped with,
+  and the install's product, campaign and booking link (``emails/steps/send.step_fields``).
+  They are not facts about the person and never enter the list.
 
-What the machine knows about the person (``MailMachine(profile=)``) is what their facts
-are extracted from. The frame shows its text as it is while there are no facts: a session
+What the machine knows about the person (``Person.profile``) is what their facts are
+extracted from. The frame shows its text as it is while there are no facts: a session
 writing in the model's place makes no extraction call.
 
-A machine with a block of its own to add declares a template that extends the frame
-(``MailMachine(frame=)``) and fills ``{% block machine %}``.
+A folder with a block of its own to add holds a ``frame.j2`` that extends this one
+(``{% extends "outsend/frame.j2" %}``, ``core/sequences.py``) and fills
+``{% block machine %}``.
 
 The frame holds the rules every message shares: the Mom Test strategy, what the writer
 can and cannot do, and how a message reads. What one message is for comes with its own
-prompt (a step file, a conversation's prompt), after the history.
+file (a step, ``reply.j2``), after the history.
 """
 from __future__ import annotations
 
@@ -48,19 +49,19 @@ def render(template_name: str, **context) -> str:
 
 
 def frame_for(address: str, variables: dict | None = None, *, profile: str = "",
-              template: str | None = None, now: datetime | None = None) -> str:
+              template: jinja2.Template | None = None, now: datetime | None = None) -> str:
     """The system prompt a message to the person at *address* is written inside.
 
-    *variables* are the machine's own, laid over the library's. *profile* is shown while
-    there are no facts about them. *template* is the source of a template that extends
-    ``frame.j2``; left out, the frame itself is rendered.
+    *variables* are the person's own. The library's win over one of the same name: a deal's
+    hold whatever its line was piped with, and a field called ``facts`` or ``today`` is not
+    the frame's. *profile* is shown while there are no facts about them. *template* is a
+    folder's own frame (``core/sequences.Templates.frame``); left out, the library's is rendered.
     """
     from django.utils import timezone
 
-    context = {**library_variables(address, now or timezone.now()), "profile": profile.strip(),
-               **(variables or {})}
-    chosen = _ENV.from_string(template) if template else _ENV.get_template(FRAME)
-    return chosen.render(**context).strip()
+    context = {**(variables or {}), **library_variables(address, now or timezone.now()),
+               "profile": profile.strip()}
+    return (template or _ENV.get_template(FRAME)).render(**context).strip()
 
 
 def library_variables(address: str, now: datetime) -> dict:

@@ -316,7 +316,7 @@ def next_first_email_at(now=None, sequence: str | None = None, boxes=None):
                   asked about tomorrow morning rather than about today
 
     And one more, from the leads' side: **no first email before the earliest is due**.
-    A deal enrolled for ``E0-2d`` is not worth waking for today, however free the boxes.
+    A deal whose step 0 waits two days is not worth waking for today, however free the boxes.
     Leads in different zones open at different hours, so the earliest due first email
     of each zone is asked, and the soonest of them wins.
 

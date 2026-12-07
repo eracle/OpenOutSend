@@ -49,6 +49,13 @@ def has_written(machine: str, entity: str) -> bool:
     return any(not turn.is_outbound for thread in threads_of(machine, entity) for turn in thread.turns())
 
 
+def opens_a_thread(machine: str, entity: str) -> bool:
+    """Whether the next email to *entity* goes under a subject of its own: there is no
+    thread kept against them, or the newest holds nothing we sent."""
+    newest = threads_of(machine, entity).last()
+    return newest is None or _our_first(newest) is None
+
+
 def _unanswered(thread) -> Message | None:
     """*thread*'s newest turn of theirs, unless an answer of ours follows it."""
     from openoutsend.emails.contacts import is_an_answer
@@ -63,18 +70,19 @@ def _unanswered(thread) -> Message | None:
 
 
 def open_thread(machine: str, entity: str, mailbox, to_address: str, subject: str, body: str,
-                *, prompt: str = "", unsubscribe_url: str = "") -> Message:
+                *, prompt: str = "", unsubscribe_url: str = "", step=None, sequence: str = "") -> Message:
     """Send the email that opens a thread kept against *entity*; returns its row.
 
     The thread is made first, so the send is in it from the row it writes. A refused
     send raises (`sender.Refused`) inside the caller's transaction, which takes the
-    thread back with it.
+    thread back with it. *step* and *sequence* are the file it is and its folder's name,
+    for an email that is one.
     """
     from openoutsend.emails.models import Thread
 
     thread = Thread.objects.create(mailbox=mailbox, machine=machine, entity=str(entity))
     return _send(mailbox, to_address, subject, body, thread=thread, prompt=prompt,
-                 unsubscribe_url=unsubscribe_url)
+                 unsubscribe_url=unsubscribe_url, step=step, sequence=sequence)
 
 
 def answer(message: Message, body: str, *, prompt: str = "", unsubscribe_url: str = "") -> Message:
@@ -92,12 +100,12 @@ def answer(message: Message, body: str, *, prompt: str = "", unsubscribe_url: st
 
 
 def follow_up(machine: str, entity: str, to_address: str, body: str, *, prompt: str = "",
-              unsubscribe_url: str = "", subject: str = "") -> Message:
+              unsubscribe_url: str = "", subject: str = "", step=None, sequence: str = "") -> Message:
     """Send *body* to *to_address* in the newest thread kept against *entity*, from its box.
 
     A follow-up goes under a thread that exists: whoever puts an entity in a
     conversation opens one first (`open_thread`). *subject* is what it goes under
-    when that thread holds nothing we sent.
+    when that thread holds nothing we sent. *step* and *sequence* are as for `open_thread`.
     """
     from openoutsend.emails.threads import message_ids
     from openoutsend.errors import OutsendError
@@ -108,7 +116,7 @@ def follow_up(machine: str, entity: str, to_address: str, body: str, *, prompt: 
     chain = message_ids(thread)
     return _send(
         thread.mailbox, to_address, _reply_subject(thread, subject), body,
-        thread=thread, prompt=prompt, unsubscribe_url=unsubscribe_url,
+        thread=thread, prompt=prompt, unsubscribe_url=unsubscribe_url, step=step, sequence=sequence,
         in_reply_to=chain[-1] if chain else None,
         references=" ".join(chain) or None,
     )
@@ -132,15 +140,20 @@ def _reply_subject(thread, ours: str = "") -> str:
     included; with none it takes their first message's subject, decoded, since a
     received subject is stored as it came.
     """
-    from openoutsend.emails.models import Direction
-
-    opener = thread.turns().filter(direction=Direction.OUTBOUND).first()
+    opener = _our_first(thread)
     if opener is None and ours:
         return ours
     if opener is None:
         opener = thread.messages.order_by("sent_at", "pk").first()
     subject = _decoded(opener.subject) if opener else ""
     return subject if subject.lower().startswith("re:") else f"Re: {subject}"
+
+
+def _our_first(thread) -> Message | None:
+    """The first email we sent in *thread*, or ``None``."""
+    from openoutsend.emails.models import Direction
+
+    return thread.turns().filter(direction=Direction.OUTBOUND).first()
 
 
 def _decoded(subject: str) -> str:

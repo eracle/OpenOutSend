@@ -125,8 +125,8 @@ SEND_INTERVAL_JITTER_MAX_SECONDS = 90
 # one working day (`core/business_time.py`). An operator who sends at weekends
 # (``OUTSEND_ENFORCE_WEEKEND_PAUSE`` off) works them too, so for them every day counts.
 #
-# A sequence folder that wants another gap names it on its conversation prompt
-# (``conversation-<days>d.prompt.j2``, `core/sequences.py`). Nobody owed an answer is
+# A sequence folder that wants another gap names it on its reply file
+# (``reply-<days>d.j2``, `core/sequences.py`). Nobody owed an answer is
 # closed, however long it takes to give it.
 # ----------------------------------------------------------------------
 CONVERSATION_CLOSES_AFTER_BUSINESS_DAYS = 5

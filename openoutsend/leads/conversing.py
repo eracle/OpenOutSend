@@ -9,8 +9,8 @@ alone and stops.
 **What it answers from** is the frame the deal's machine renders for every message to
 this lead (`core/agents/prompt.py`: who is writing, the product, what we know about
 them, the Mom Test strategy, how a message reads), then everything that passed, then
-the sequence's own conversation prompt (`core/sequences.py`), or the built-in one below
-when the folder carries none.
+the sequence's own `reply.j2` (`core/sequences.py`), or the built-in one
+(`core/templates/prompts/deal_reply.j2`) when the folder carries none.
 
 **The built-in prompt says only when a deal ends and why.** How to hold the
 conversation is the frame's, the same for every sequence.
@@ -38,26 +38,6 @@ from openoutsend.machines import Turn
 
 logger = logging.getLogger(__name__)
 
-BUILT_IN_PROMPT = """\
-This lead has replied. You are here because their newest message has not been answered yet, so there is always something to respond to.
-
-## Ending the conversation
-
-Keep it open by answering. End it only when it has reached its end, and say why with `outcome`:
-- `converted` — they explicitly booked a meeting, agreed to a trial, or committed to a concrete next step. A polite "thanks", an acknowledgment, or silence does NOT count as converted.
-- `not_interested` — they heard us out and explicitly declined
-- `wrong_fit` — their situation doesn't match what we solve
-- `no_budget` — they have the problem but can't or won't pay
-- `has_solution` — they're already using something that works for them
-- `bad_timing` — interested but not now
-- `unresponsive` — they replied once and then went quiet mid-thread with nothing left to answer
-
-A request to *stop being contacted* is not an ending with an outcome: it is `stop`. "Not interested, thanks" is `not_interested`; "not interested, please don't email me again", "take me off your list", "remove me" are `stop`.
-
-Do not end a conversation that is still teaching us something. A lead who answers questions is worth continuing even if they will never buy.
-
-**Ending the deal is not how you stop emailing someone.** Silence already does that: if you reply and they never write back, the deal closes on its own. So end one that has genuinely reached its end, not one that might go quiet — when in doubt, reply and let the lead decide."""
-
 _HELD: ContextVar[bool] = ContextVar("openoutsend_replies_held", default=False)
 
 
@@ -73,7 +53,7 @@ def replies_held():
         _HELD.reset(token)
 
 
-def takes_replies(deal) -> bool:
+def takes_replies() -> bool:
     """Whether a reply turn may be taken now."""
     return not _HELD.get()
 
@@ -94,14 +74,6 @@ class DealTurn(Turn):
         if self.to == COMPLETED and not self.outcome and not self.stop:
             raise ValueError("outcome is required when the deal ends")
         return self
-
-
-def prompt_for(deal, sequence) -> str:
-    """How to answer *deal*'s lead: the sequence's conversation prompt, or the built-in one."""
-    from openoutsend.emails.steps.send import step_fields
-
-    own = sequence.conversation
-    return own.render(**step_fields(deal, None)) if own else BUILT_IN_PROMPT
 
 
 def record_turn(deal, turn: DealTurn) -> None:

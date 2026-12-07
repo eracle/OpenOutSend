@@ -5,7 +5,7 @@ Every step written from a prompt is the same call: the frame (``frame.j2``) as t
 system prompt, the whole history with this lead as the call's message history
 (``core/agents/history.py``: what was said, never the prompts earlier steps were written
 from), then the step's prompt as rendered (``core/sequences.py``; cold's opener is
-``sequences/cold/E0-opener.prompt.j2``). ``emails/steps/send.py`` sends what comes back.
+``sequences/cold/0-opener.prompt.j2``). ``emails/steps/send.py`` sends what comes back.
 
 **It writes and decides nothing.** Which step a deal is owed is its state and when it
 is due is that state's wait (``leads/lifecycle.py``), so the model is only ever asked
@@ -35,6 +35,7 @@ from pydantic_ai import Agent
 from openoutsend.core.agents.history import history
 from openoutsend.core.agents.prompt import frame_for
 from openoutsend.core.llm import get_llm_model, run_agent_sync
+from openoutsend.core.sequences import for_deal
 from openoutsend.emails.facts import bring_up_to_date
 
 logger = logging.getLogger(__name__)
@@ -65,13 +66,15 @@ def write_email(deal, prompt: str, *, opener: bool = False) -> Email:
     once the facts about them are up to date with their profile, what we sell and what
     they wrote (``emails/facts.py``).
 
-    ``opener`` says this email opens a thread, so it must carry a subject of its own;
-    the caller knows, because a deal with no thread has not been written to.
+    ``opener`` says the model writes the subject too: this email opens a thread, and its
+    file has no ``Subject:`` line.
     """
+    from openoutsend.core.config import current
+
     public_id = deal.lead.public_id
-    ours = deal_variables(deal)
-    bring_up_to_date(deal.lead.email, profile=deal_profile(deal),
-                     product=ours["product_docs"], target=ours["campaign_target"])
+    config = current()
+    bring_up_to_date(deal.lead.email, profile=deal.lead.profile_text,
+                     product=config.product_docs or "", target=config.campaign_target or "")
     agent = Agent(
         get_llm_model(),
         system_prompt=render_frame(deal),
@@ -90,26 +93,13 @@ def write_email(deal, prompt: str, *, opener: bool = False) -> Email:
 
 
 def render_frame(deal) -> str:
-    """The system prompt every message to *deal*'s lead is written inside."""
-    return frame_for(deal.lead.email, deal_variables(deal), profile=deal_profile(deal))
+    """The system prompt every message to *deal*'s lead is written inside: its folder's
+    frame, or the library's."""
+    from openoutsend.leads.person import DealPerson
 
-
-def deal_profile(deal) -> str:
-    """What is known about a deal's lead beside their messages: the raw text the pipe carried."""
-    return deal.lead.profile_text
-
-
-def deal_variables(deal) -> dict:
-    """What a deal's machine adds to the frame: the install's product, campaign and
-    booking link."""
-    from openoutsend.core.config import current
-
-    config = current()
-    return {
-        "product_docs": config.product_docs or "",
-        "campaign_target": config.campaign_target or "",
-        "booking_link": config.booking_link or "",
-    }
+    person = DealPerson(deal)
+    return frame_for(person.address, person.variables, profile=person.profile,
+                     template=for_deal(deal).templates.frame())
 
 
 def asked(prompt: str) -> str:

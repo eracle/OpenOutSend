@@ -58,11 +58,20 @@ def sequence_folder(parent, name: str, files: dict) -> str:
     key `--sequence` gives it."""
     from openoutsend.core.sequences import key
 
-    folder = parent / name
-    folder.mkdir()
+    return key(str(write_folder(parent / name, files)))
+
+
+def write_folder(folder, files: dict):
+    """*folder*, made if it is not there, holding *files* (name → body). A step file that
+    opens with no comment is given the one every step needs."""
+    from openoutsend.core.sequences import DESCRIPTION, STEP_FILE
+
+    folder.mkdir(parents=True, exist_ok=True)
     for filename, body in files.items():
+        if STEP_FILE.match(filename) and not DESCRIPTION.match(body):
+            body = f"{{# Waiting for {filename} #}}\n{body}"
         (folder / filename).write_text(body, encoding="utf-8")
-    return key(str(folder))
+    return folder
 
 
 def model_saying(**fields):

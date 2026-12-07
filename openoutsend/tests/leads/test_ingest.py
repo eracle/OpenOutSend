@@ -26,7 +26,7 @@ pytestmark = pytest.mark.django_db
 def relaunch(tmp_path):
     """A second sequence folder, under the key `--sequence` gives it."""
     return sequence_folder(tmp_path, "relaunch", {
-        "E0-a.prompt.j2": "Write to them.", "E1-2d-b.prompt.j2": "Write again."})
+        "0-a.prompt.j2": "Write to them.", "1-b-2d.prompt.j2": "Write again."})
 
 
 def record(**overrides) -> dict:

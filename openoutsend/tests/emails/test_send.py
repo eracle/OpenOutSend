@@ -24,17 +24,18 @@ from openoutsend.emails.steps.send import Plan, send_step, step_fields
 from openoutsend.leads.states import CLOSING, sending
 from openoutsend.planner import free_for_first_email
 from openoutsend.tests.emails import maillog
-from openoutsend.tests.factories import DealFactory, LeadFactory, put_in_state
+from openoutsend.tests.factories import DealFactory, LeadFactory, put_in_state, sequence_folder
 
 
 def _box(email="a@b.com", daily_limit=10):
     return maillog.mailbox(email, daily_limit=daily_limit)
 
 
-def _ready(email="lead@corp.com"):
+def _ready(email="lead@corp.com", sequence="cold"):
     """A deal whose first email is due — ingested, with an address."""
     return DealFactory(
         lead=LeadFactory(email=email),
+        sequence=sequence,
         state=sending(0),
     )
 
@@ -310,7 +311,7 @@ class TestSendStep:
         send, write, _ = self._run(deal, box)
 
         kwargs = send.call_args.kwargs
-        assert (kwargs["step"].number, kwargs["step"].path.name) == (0, "E0-opener.prompt.j2")
+        assert (kwargs["step"].number, kwargs["step"].path.name) == (0, "0-opener.prompt.j2")
         assert "Write a first email to this lead." in kwargs["prompt"]
         assert write.call_args.args == (deal, kwargs["prompt"])
 
@@ -368,6 +369,20 @@ class TestSendStep:
         assert kwargs["thread"] == deal.thread
         assert Thread.objects.count() == 1
         assert deal.email_subject == "Hi there"
+
+    def test_a_prompts_subject_line_opens_the_thread_and_the_model_writes_none(self, operator, tmp_path):
+        from openoutsend.core.sequences import named
+
+        name = sequence_folder(tmp_path, "asking", {"0-a.prompt.j2": "Subject: your ten leads\n\nAsk them."})
+        box, deal = _box(daily_limit=10), _ready("lead@corp.com", sequence=name)
+
+        with patch("openoutsend.core.agents.outreach.write_email", return_value=Email(message="Which?")) as write, \
+                patch("openoutsend.emails.sender._deliver"):
+            send_step(deal, named(name).first, Plan(box))
+
+        assert (write.call_args.args, write.call_args.kwargs) == ((deal, "Ask them."), {"opener": False})
+        sent = deal.thread.messages.get()
+        assert (deal.email_subject, sent.subject, sent.prompt) == ("your ten leads", "your ten leads", "Ask them.")
 
     def test_the_box_is_spaced_out_afterwards(self, operator):
         box = _box(daily_limit=10)

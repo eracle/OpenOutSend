@@ -219,7 +219,7 @@ class Deal(models.Model):
     # `fields` is every key of the record that is not the lead's own column or one of
     # the two below: what the step prompts can name (`emails/steps/send.step_fields`).
     # It belongs to the enrolment, not the person, so it lives here and not on `Lead`.
-    # `start_at` is what `E0`'s delay counts from, the ingest time when the line has
+    # `start_at` is what step 0's delay counts from, the ingest time when the line has
     # none. `stop` ends the deal's steps — a payment, exported as `"stop": true`.
     fields = models.JSONField(default=dict, blank=True)
     start_at = models.DateTimeField(default=timezone.now)

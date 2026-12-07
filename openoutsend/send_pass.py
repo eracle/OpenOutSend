@@ -437,14 +437,14 @@ def _hand_back_oldest_due(sequence: str | None) -> None:
 def _store_answer(pending, agent_draft: AgentDraft, deal) -> None:
     """Keep the answer given on this run, unless one is already kept.
 
-    A deal's first email opens a thread and needs a subject; a later step goes under
-    the thread's.
+    A deal's first email opens a thread and needs a subject, its file's or the agent's; a
+    later step goes under the thread's.
     """
     from openoutsend.errors import OutsendError
 
     if not agent_draft.answered or pending.answered:
         return
-    if deal.thread_id is None and not agent_draft.subject:
+    if deal.thread_id is None and not agent_draft.subject and not _rendered(deal)[0]:
         raise OutsendError(f"{deal.due_step.path.name} opens the thread — answer it with "
                            "--subject as well as --body")
     pending.subject = agent_draft.subject or ""
@@ -465,7 +465,7 @@ def _send_answer(result: PassResult, pending, deal, reached: set, boxes=None) ->
         # quietly. The answer stays on `pending`.
         return False
 
-    plan = Plan(box, subject=pending.subject, body=pending.body, prompt=_rendered(deal))
+    plan = Plan(box, subject=pending.subject, body=pending.body, prompt=_rendered(deal)[1])
     try:
         _send(result, machines()(deal), deal, plan)
     except Exception:
@@ -478,9 +478,11 @@ def _send_answer(result: PassResult, pending, deal, reached: set, boxes=None) ->
 
 def _draft_payload(deal) -> dict:
     """What an agent needs to write *deal*'s due step: the lead's own fields, the same
-    ones `AI_MODEL` sees, the step's file and its rendered prompt, and, for a later
-    step, the thread's subject it goes under."""
+    ones `AI_MODEL` sees, the step's file and its rendered prompt, and the subject it goes
+    under: the thread's, or for the email that opens it the file's, empty when the agent
+    writes one."""
     lead = deal.lead
+    subject, prompt = _rendered(deal)
     return {
         "lead_id": lead.public_id,
         "profile_text": lead.profile_text,
@@ -488,16 +490,16 @@ def _draft_payload(deal) -> dict:
         "title": lead.title,
         "company": lead.company,
         "step": deal.due_step.path.name,
-        "subject": deal.email_subject or "",
-        "prompt": _rendered(deal),
+        "subject": deal.email_subject or subject,
+        "prompt": prompt,
     }
 
 
-def _rendered(deal) -> str:
-    """*deal*'s due step, rendered for it with no prompt line drawn."""
+def _rendered(deal) -> tuple[str, str]:
+    """*deal*'s due step, rendered for it with no prompt line drawn: ``(subject, prompt)``."""
     from openoutsend.emails.steps.send import step_fields
 
-    return deal.due_step.render(**step_fields(deal, None))
+    return deal.due_step.written(**step_fields(deal, None))
 
 
 # ── Firing ────────────────────────────────────────────────────────

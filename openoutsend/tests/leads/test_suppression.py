@@ -23,7 +23,7 @@ def deal():
 @pytest.fixture
 def relaunch(tmp_path):
     """A second sequence folder, under the key `--sequence` gives it."""
-    return sequence_folder(tmp_path, "relaunch", {"E0-a.prompt.j2": "Write to them."})
+    return sequence_folder(tmp_path, "relaunch", {"0-a.prompt.j2": "Write to them."})
 
 
 def test_suppressing_ends_the_open_deals(deal):

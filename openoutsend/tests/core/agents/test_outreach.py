@@ -113,6 +113,30 @@ class TestTheFrame:
 
         assert "cto at acme, milan, 50 employees" in render_frame(deal)
 
+    def test_a_piped_field_never_replaces_what_the_library_says(self, site_config):
+        """A line may carry any key, `facts` and `today` included."""
+        from openoutsend.core.agents.outreach import render_frame
+        from openoutsend.tests.conftest import PRODUCT_DOCS
+
+        deal = DealFactory(lead=LeadFactory(profile_text="cto at acme"), fields={
+            "facts": ["Piped."], "today": "1999-01-01", "profile": "piped", "product_docs": "Piped."})
+
+        frame = render_frame(deal)
+
+        assert "Piped." not in frame and "1999-01-01" not in frame
+        assert "## What We Know About Them\ncto at acme" in frame
+        assert PRODUCT_DOCS in frame
+
+    def test_a_sequences_own_frame_is_the_one_its_emails_are_written_inside(self, site_config, tmp_path):
+        from openoutsend.core.agents.outreach import render_frame
+        from openoutsend.tests.factories import sequence_folder
+
+        name = sequence_folder(tmp_path, "after-a-demo", {
+            "0-a.prompt.j2": "Write.",
+            "frame.j2": '{% extends "outsend/frame.j2" %}{% block machine %}Their demo: {{ notes }}{% endblock %}'})
+
+        assert "Their demo: six people." in render_frame(DealFactory(sequence=name, fields={"notes": "six people."}))
+
     def test_a_lead_with_nothing_on_file_still_renders(self, site_config):
         from openoutsend.core.agents.outreach import render_frame
 
@@ -267,7 +291,7 @@ class TestWriteEmail:
 
 
 class TestTheColdOpener:
-    """``sequences/cold/E0-opener.prompt.j2`` is today's first-touch prompt, now a step file."""
+    """``sequences/cold/0-opener.prompt.j2``, the first-touch prompt."""
 
     def _render(self, deal, prompt_line):
         from openoutsend.core.sequences import cold

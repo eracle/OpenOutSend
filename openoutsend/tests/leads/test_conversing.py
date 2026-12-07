@@ -14,11 +14,9 @@ from unittest.mock import patch
 import pytest
 from agentic_fsm import TransitionError
 
-from openoutsend.core import sequences
 from openoutsend.core.agents.outreach import render_frame
-from openoutsend.core.sequences import SequenceError
+from openoutsend.core.sequences import BUILT_IN_REPLY, SequenceError
 from openoutsend.emails.models import Thread
-from openoutsend.leads import conversing
 from openoutsend.leads.lifecycle import machine_of
 from openoutsend.leads.models import Deal, Outcome
 from openoutsend.leads.states import COMPLETED, CLOSING, awaiting, machine_name
@@ -31,7 +29,7 @@ pytestmark = pytest.mark.django_db
 
 LEAD = "asha@example.com"
 OPENER = "Which of the ten leads was wrong?"
-STEP = {"E0-a.email.j2": "Subject: Your ten leads\n\nThey are ready."}
+STEP = {"0-a.email.j2": "Subject: Your ten leads\n\nThey are ready."}
 OWN_PROMPT = "Answer {{ first_name }} about {{ product }}. End it once they name a country."
 
 
@@ -267,7 +265,7 @@ def test_silence_closes_it_unresponsive_after_the_built_in_gap(deal):
 
 def test_a_folders_own_gap_closes_its_conversation(box, lead, tmp_path):
     """Seven business days from Friday the 13th run out as Tuesday the 24th begins."""
-    name = _folder(tmp_path, "relaunch", **{"conversation-7d.prompt.j2": "Answer them."})
+    name = _folder(tmp_path, "relaunch", **{"reply-7d.j2": "Answer them."})
     deal = in_conversation(box, lead, name)
     put_in_state(deal, CLOSING, at=november(13))
     machine = machine_of(deal)
@@ -281,7 +279,7 @@ def test_a_folders_own_gap_closes_its_conversation(box, lead, tmp_path):
 
 
 def test_a_folders_prompt_naming_no_gap_closes_after_the_built_in_one(box, lead, tmp_path):
-    name = _folder(tmp_path, "relaunch", **{"conversation.prompt.j2": "Answer them."})
+    name = _folder(tmp_path, "relaunch", **{"reply.j2": "Answer them."})
     deal = in_conversation(box, lead, name)
     put_in_state(deal, CLOSING, at=november(13))
     machine = machine_of(deal)
@@ -318,12 +316,12 @@ def test_the_model_is_given_the_frame_the_whole_thread_and_the_built_in_prompt(d
 
     assert prompt.startswith(frame)
     assert "THEY WROTE:\n[" in prompt and "]\nThe third one, she left that company." in prompt
-    assert prompt.endswith(conversing.BUILT_IN_PROMPT)
+    assert prompt.endswith(BUILT_IN_REPLY.render())
     assert len(frame) < prompt.index(OPENER) < prompt.index("THEY WROTE:")
 
 
-def test_a_folders_conversation_prompt_is_rendered_with_the_deals_fields(box, lead, tmp_path):
-    name = _folder(tmp_path, "relaunch", **{"conversation-7d.prompt.j2": OWN_PROMPT})
+def test_a_folders_reply_file_is_rendered_with_the_deals_fields(box, lead, tmp_path):
+    name = _folder(tmp_path, "relaunch", **{"reply-7d.j2": OWN_PROMPT})
     deal = in_conversation(box, lead, name, fields={"product": "payroll audits"})
     they_wrote(deal)
     frame = render_frame(deal)
@@ -333,7 +331,7 @@ def test_a_folders_conversation_prompt_is_rendered_with_the_deals_fields(box, le
     assert prompt.startswith(frame)
     assert OPENER in prompt and "THEY WROTE:" in prompt
     assert prompt.endswith("Answer Asha about payroll audits. End it once they name a country.")
-    assert conversing.BUILT_IN_PROMPT not in prompt
+    assert BUILT_IN_REPLY.render() not in prompt
 
 
 def test_a_session_is_briefed_with_what_the_model_would_be_given(deal):
@@ -352,11 +350,11 @@ def test_the_answer_records_the_prompt_it_was_written_from(deal):
     with model_saying(to="closing", message="Where did she go?"):
         machine_of(deal).fire(deal.pk)
 
-    assert sent_in(deal)[-1].prompt == conversing.prompt_for(deal, sequences.cold())
+    assert sent_in(deal)[-1].prompt == BUILT_IN_REPLY.render()
 
 
 def test_a_field_the_folders_prompt_names_and_the_deal_lacks_stops_the_turn(box, lead, tmp_path):
-    name = _folder(tmp_path, "relaunch", **{"conversation-7d.prompt.j2": OWN_PROMPT})
+    name = _folder(tmp_path, "relaunch", **{"reply-7d.j2": OWN_PROMPT})
     deal = in_conversation(box, lead, name)
     they_wrote(deal)
 

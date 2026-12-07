@@ -26,7 +26,7 @@ awaiting_E<k>  ── the step's day comes ──▶  sending_E<k>  ── a box
 
   in any of those states, a message of theirs waits ──▶ a turn, ahead of the state's own handler
                                                           ← machines/handlers.py (Reply), leads/conversing.py
-                          the model reads everything that passed and the conversation prompt, returns a DealTurn
+                          the model reads everything that passed and the folder's reply.j2, returns a DealTurn
                             to=<the state> + message: sent, the deal stays
                             stop: nothing sent, the address suppressed
                             to=completed + outcome: nothing sent
@@ -41,8 +41,8 @@ awaiting_E<k>  ── the step's day comes ──▶  sending_E<k>  ── a box
 
 ## The prompts
 
-- **A sequence step**: a step file (`core/sequences.py`). An `.email.j2` step never reaches the model: it is sent as written. Cold's only step is `sequences/cold/E0-opener.prompt.j2`, which carries the cold rules (75 words, no link, no meeting request, sourced claims only) and draws the move from the prompt-line pool with `{{ prompt_line }}`.
-- **A reply's turn**: the folder's own `conversation[-<days>d].prompt.j2`, rendered with the deal's fields. A folder without one gets `BUILT_IN_PROMPT` in `leads/conversing.py`, which says when a deal ends and with which outcome. `<days>d` is how many business days of silence close the deal after its last step; without it, `CONVERSATION_CLOSES_AFTER_BUSINESS_DAYS`.
+- **A sequence step**: a step file (`core/sequences.py`). An `.email.j2` step never reaches the model: it is sent as written. Cold's only step is `sequences/cold/0-opener.prompt.j2`, which carries the cold rules (75 words, no link, no meeting request, sourced claims only) and draws the move from the prompt-line pool with `{{ prompt_line }}`.
+- **A reply's turn**: the folder's own `reply[-<days>d].j2`, rendered with the deal's fields. A folder without one gets the built-in `core/templates/prompts/deal_reply.j2`, which says when a deal ends and with which outcome. `<days>d` is how many business days of silence close the deal after its last step; without it, `CONVERSATION_CLOSES_AFTER_BUSINESS_DAYS`.
 
 **The rules live in the prompts.** Both are written inside the frame, the system prompt of every call, which carries the rules every message shares: the Mom Test strategy in two modes, Discovery (the default, and where the model stays) and Pitching (only on an explicit pull), what the writer can do and must never claim, and how a message reads (short, as on LinkedIn, with one genuine thing from the past with this person, or nothing). What one message is for sits in its own prompt, and so does cold's word ceiling. There is no validation of content after the fact and no retry; a draft is sent as written.
 
@@ -52,9 +52,9 @@ The model is handed the history as the conversation itself: Pydantic AI's `messa
 
 ```
 user        Every email with them so far, oldest first.
-assistant   the E0 email, as sent
+assistant   the first email, as sent
 user        [no reply for 3 business days]
-assistant   the E1 email, as sent
+assistant   the second email, as sent
 user        their reply, quoted history stripped
 user        the prompt for this message
 ```
@@ -63,7 +63,7 @@ user        the prompt for this message
 
 ## What each call returns
 
-**A step**: `write_email` makes one structured call returning an `Email` (`subject`, `message`). The email that opens a thread must carry a subject; a later one goes under the thread's.
+**A step**: `write_email` makes one structured call returning an `Email` (`subject`, `message`). The email that opens a thread goes under its file's `Subject:` line, or under the subject the model writes when the file has none; a later one goes under the thread's.
 
 **A turn**: a `DealTurn`, logged whole with its move.
 
@@ -79,7 +79,7 @@ A session can take a turn in the model's place, with no model key: `outsend send
 
 ## What the model knows about the lead
 
-One list of facts per contact, which is one person and one product (`Contact.facts`), brought up to date before every email the model writes, the first one included (`emails/facts.py:bring_up_to_date`). It is read from the machine's profile of the person (`MailMachine(profile=)`; a deal's is the lead's stored `profile_text`) and from their own messages. The product and the campaign target guide which facts matter and are never facts themselves.
+One list of facts per contact, which is one person and one product (`Contact.facts`), brought up to date before every email the model writes, the first one included (`emails/facts.py:bring_up_to_date`). It is read from the machine's profile of the person (`Person.profile`, `machines/person.py`; a deal's is the lead's stored `profile_text`) and from their own messages. The product and the campaign target guide which facts matter and are never facts themselves.
 
 | What changed since the list was last read | What is read |
 |---|---|

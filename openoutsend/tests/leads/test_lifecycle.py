@@ -13,7 +13,7 @@ import pytest
 from agentic_fsm import TransitionError
 
 from openoutsend.core import sequences
-from openoutsend.core.sequences import Sequence, SequenceError, Step
+from openoutsend.core.sequences import Sequence, SequenceError, Step, Templates
 from openoutsend.emails.models import Message, Thread
 from openoutsend.emails.steps.send import Plan
 from openoutsend.leads import lifecycle
@@ -22,17 +22,17 @@ from openoutsend.leads.models import Deal, Outcome, Suppression
 from openoutsend.leads.states import COMPLETED, CLOSING, awaiting, machine_name, sending
 from openoutsend.planner import due_deals
 from openoutsend.tests.emails import maillog
-from openoutsend.tests.factories import DealFactory, LeadFactory, put_in_state, sequence_folder
+from openoutsend.tests.factories import DealFactory, LeadFactory, put_in_state, sequence_folder, write_folder
 
 pytestmark = pytest.mark.django_db
 
 STEPS = {
-    "E0-2d-hello.email.j2": "Subject: Your ten leads\n\nHi {{ first_name }}, they are ready.",
-    "E1-3d-nudge.email.j2": "Did they fit, {{ first_name }}?",
-    "E2-5d-last.email.j2": "Last note, {{ first_name }}.",
+    "0-hello-2d.email.j2": "Subject: Your ten leads\n\nHi {{ first_name }}, they are ready.",
+    "1-nudge-3d.email.j2": "Did they fit, {{ first_name }}?",
+    "2-last-5d.email.j2": "Last note, {{ first_name }}.",
 }
 
-ONE_STEP = {"E0-a.prompt.j2": "Write."}
+ONE_STEP = {"0-a.prompt.j2": "Write."}
 
 OPEN_STATES = [awaiting(0), sending(0), awaiting(1), sending(1), awaiting(2), sending(2), CLOSING]
 
@@ -117,9 +117,13 @@ def test_every_state_has_its_one_handler_and_its_edges(machine):
         ("sending_E0", "awaiting_E1"),
         ("awaiting_E1", "sending_E1"), ("sending_E1", "awaiting_E2"),
         ("awaiting_E2", "sending_E2"), ("sending_E2", "closing"),
+        *[(state, "completed") for state in OPEN_STATES],
+        # What a reply's turn may choose: to stay, or to end the deal.
         *[(state, state) for state in OPEN_STATES],
         *[(state, "completed") for state in OPEN_STATES],
     ])
+    on_a_reply = [edge for edge, condition in zip(graph.edges, graph.conditions, strict=True) if condition]
+    assert set(on_a_reply) == {(state, end) for state in OPEN_STATES for end in (state, "completed")}
 
 
 def test_a_one_step_folder_has_no_later_step_to_open_with(tmp_path):
@@ -129,8 +133,8 @@ def test_a_one_step_folder_has_no_later_step_to_open_with(tmp_path):
 
     assert [state.value for state in graph.states] == ["awaiting_E0", "sending_E0", "closing", "completed"]
     assert ("sending_E0", "closing") in graph.edges
-    targets = [target for source, target in graph.edges if source == "awaiting_E0"]
-    assert targets == ["sending_E0", "completed", "awaiting_E0"]
+    targets = {target for source, target in graph.edges if source == "awaiting_E0"}
+    assert targets == {"sending_E0", "completed", "awaiting_E0"}
 
 
 # ── A folder with no conversation ──
@@ -211,7 +215,7 @@ def test_a_deal_never_started_has_no_state():
 
 
 def test_the_first_step_waits_its_days_counted_from_start_at(machine, relaunch):
-    """`E0-2d` from Friday the 13th is due as Tuesday the 17th begins: the weekend is not
+    """Two days from Friday the 13th run out as Tuesday the 17th begins: the weekend is not
     counted, and neither is when the deal was started in the machine (today)."""
     deal = _deal(relaunch, start_at=november(13), created_at=november(13))
 
@@ -227,7 +231,7 @@ def test_the_first_step_waits_its_days_counted_from_start_at(machine, relaunch):
 
 def test_a_later_step_waits_its_business_days_from_the_move_that_sent_the_one_before(
         machine, relaunch, box):
-    """`E1-3d` after a send on Friday the 13th is due as Wednesday the 18th begins, wherever
+    """Three days after a send on Friday the 13th run out as Wednesday the 18th begins, wherever
     `start_at` is."""
     deal = _deal(relaunch, start_at=november(2), created_at=november(2),
                  mailbox=box, thread=Thread.objects.create(mailbox=box))
@@ -395,8 +399,9 @@ def test_progress_carries_a_late_deal_to_the_step_it_opens_with(machine, relaunc
 
 
 def _steps_of(*days) -> Sequence:
-    return Sequence(name="s", steps=tuple(
-        Step(number=n, days=gap, name=f"e{n}", path=Path(f"E{n}-e{n}.prompt.j2"), source="")
+    templates = Templates(Path())
+    return Sequence(name="s", templates=templates, steps=tuple(
+        Step(number=n, days=gap, name=f"e{n}", path=Path(f"{n}-e{n}.prompt.j2"), templates=templates, description="…")
         for n, gap in enumerate(days)
     ))
 
@@ -529,7 +534,7 @@ def test_the_machine_is_built_once_per_folder_as_it_reads_now(tmp_path, relaunch
     before = machine_for(sequences.named(relaunch))
     assert machine_for(sequences.named(relaunch)) is before
 
-    (tmp_path / "relaunch" / "E3-1d-more.email.j2").write_text("One more.", encoding="utf-8")
+    write_folder(tmp_path / "relaunch", {"3-more-1d.email.j2": "One more."})
     after = machine_for(sequences.named(relaunch))
 
     assert after is not before
@@ -597,8 +602,8 @@ def test_a_step_written_from_a_prompt_still_goes_to_a_lead_who_has_written(tmp_p
     """The model reads everything that passed, so its step is not the script."""
     from openoutsend.core.agents.outreach import Email
 
-    steps = {name: body for name, body in STEPS.items() if not name.startswith("E1")}
-    name = sequence_folder(tmp_path, "asking", {**steps, "E1-3d-nudge.prompt.j2": "Ask what they thought."})
+    steps = {name: body for name, body in STEPS.items() if not name.startswith("1-")}
+    name = sequence_folder(tmp_path, "asking", {**steps, "1-nudge-3d.prompt.j2": "Ask what they thought."})
     deal = _written_to(_deal(name), box, sending(1))
     _we_answered(deal, _they_wrote(deal))
     deal.plan = Plan(box)

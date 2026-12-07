@@ -1,21 +1,20 @@
-"""`MailMachine`: an `agentic_fsm.Machine` whose entities have an address, so its handlers
-may wait and follow up, and the machine may answer whoever writes.
+"""`MailMachine`: an `agentic_fsm.Machine` whose entities are people with an address, so its
+states may be emails and waits, and the machine may answer whoever writes.
 
-A `Wait` or a `Recheck` (`machines/handlers.py`) is given to a state as its handler, or
-handed over to by a state's function. Either way it runs with nothing but the entity,
-so it asks the machine that is running it (`running()`) for the rest: since when the
-entity has rested where it is, what is waiting in its threads, and the send.
+A handler runs with nothing but the entity, so it asks the machine that is running it
+(`running()`) for the rest: who the entity is (`Person`), since when it has rested where it
+is, what is waiting in its threads, the folder its emails are in, and the send.
 
 A machine given a `Reply` answers in every state: the handler it runs for a state
 (`handler_of`) is the reply turn when a message of the entity's waits, and the state's
-own otherwise.
+own otherwise. The conditions of the state's edges are tried before either.
 
 **No automated email goes to someone owed an answer** (`_sendable_address`): a message
 of theirs nothing of ours has answered, in any machine that sells the same product
 (`emails/contacts.py`), one left for a person included. The answer to it is the one email that may go.
 
-`progress` stops after a move back to a state it already left, so it makes at most one
-turn or follow-up per call.
+`progress` stops after a move back to a state it already left, so it takes at most one
+reply turn per call.
 """
 from __future__ import annotations
 
@@ -30,7 +29,12 @@ from django.utils import timezone
 
 from openoutsend.errors import OutsendError
 from openoutsend.machines import channel
-from openoutsend.machines.handlers import READ, STOP_REASON, Recheck, Reply, Wait, left_for_a_person
+from openoutsend.machines.emailing import SendEmail
+from openoutsend.machines.folder import Folder
+from openoutsend.machines.handlers import (
+    ON_REPLY, READ, STOP_REASON, Reply, ReplyFirst, Wait, left_for_a_person, names,
+)
+from openoutsend.machines.person import Person
 
 DJANGO_BACKEND = "agentic_fsm.backends.django"
 
@@ -46,7 +50,7 @@ def running() -> MailMachine:
     """The machine whose call is running the handler that asks."""
     machine = _RUNNING.get()
     if machine is None:
-        raise OutsendError("a Wait or a Recheck runs only as a handler of a MailMachine")
+        raise OutsendError("a Wait, an email's state or a reply turn runs only as a handler of a MailMachine")
     return machine
 
 
@@ -56,34 +60,26 @@ class Rest:
 
     state: States
     since: datetime
-    """The time of its newest move: the clock every wait and follow-up counts from."""
-    follow_ups_sent: int
-    """The follow-ups sent since it entered the state."""
+    """The time of its newest move: the clock every wait and every email counts from."""
 
 
 class MailMachine(Machine):
-    """A machine whose entities each have an address, and may wait and converse.
+    """A machine whose entities are people it writes to.
 
-    ``address`` gives an entity's email address and ``key`` its id (``entity.pk`` when
-    left out). ``unsubscribe_url`` gives the opt-out link a resend box cannot send
-    without. State is kept in this store, by the library's Django backend.
+    ``person`` is the `Person` subclass that says who an entity is: its id, its address and
+    clock, what is known about them and what the folder's files may name. State is kept in
+    this store, by the library's Django backend.
 
-    Whatever the model writes to an entity, it writes inside the frame
-    (``core/agents/prompt.py``). ``variables`` is what this machine adds to it: a
-    function of the entity that returns the names its template uses, called at each
-    render. ``frame`` is the source of a template that extends ``frame.j2`` with a
-    block of the machine's own; left out, the library's frame is rendered.
+    ``folder`` is the `Folder` its emails are in: each step file is a state
+    (``Folder.states``), replies are answered from its ``reply.j2`` or the state's
+    ``<state>.reply.j2``, and whatever the model writes, it writes inside its ``frame.j2``, or
+    the library's when it has none (``core/agents/prompt.py``).
 
-    ``profile`` is what is known about an entity beside their messages: a function of the
-    entity that returns text. The facts about them are extracted from it before the model
-    first writes to them, and again when it changes (``emails/facts.py``), so it holds
-    what describes the person and nothing that moves with each email. ``product_docs``
-    and ``campaign_target``, where ``variables`` returns them, guide which facts matter.
-
-    ``reply`` is how the machine answers whoever writes, in every state (``Reply``,
-    `machines/handlers.py`). Each state that takes a reply turn gets an edge to itself.
-    Left out, nobody is answered by the machine, and whoever wrote is owed an answer
-    until a person gives it.
+    ``reply`` is that the machine answers whoever writes, in every state (``Reply``,
+    `machines/handlers.py`). Each state that takes a reply turn gets an ``ON_REPLY`` edge to
+    itself, and the turn may also choose the targets of the state's other ``ON_REPLY``
+    edges. Left out, nobody is answered by the machine, and whoever wrote is owed an
+    answer until a person gives it.
     """
 
     def __init__(
@@ -92,35 +88,39 @@ class MailMachine(Machine):
         edges: Iterable,
         *,
         load: Callable[[str], object],
-        address: Callable[[object], str],
-        key: Callable[[object], object] = lambda entity: entity.pk,
-        unsubscribe_url: Callable[[object], str] = lambda entity: "",
-        variables: Callable[[object], dict] = lambda entity: {},
-        profile: Callable[[object], str] = lambda entity: "",
-        frame: str | None = None,
+        person: type[Person] = Person,
+        folder: Folder | None = None,
         reply: Reply | None = None,
         backend=DJANGO_BACKEND,
         name: str | None = None,
     ):
-        self.address = address
-        self.key = key
-        self.unsubscribe_url = unsubscribe_url
-        self.variables = variables
-        self.profile = profile
-        self.frame_template = frame
+        self.person = person
+        self.folder = folder
         self.reply = reply
         edges = list(edges)
         if reply is not None:
-            _check_reply(states, reply)
+            _check_reply(states, reply, folder)
             edges += _missing_self_edges(states, edges, reply)
         super().__init__(states, edges, load=load, backend=backend, name=name)
-        _check_mail_handlers(states, self._targets)
+        _check_replies_are_taken(self)
+        _check_mail_handlers(self)
+        self._reply_first = {
+            state: ReplyFirst(reply, state, self.ends_of(state))
+            for state in states if reply is not None and reply.takes(state)
+        }
 
     def handler_of(self, state: States):
         """The reply turn ahead of the state's own handler, where the machine answers."""
-        if self.reply is None or not self.reply.takes(state):
-            return state.handler
-        return self.reply.first(state)
+        return self._reply_first.get(state, state.handler)
+
+    def ends_of(self, state: States) -> tuple[States, ...]:
+        """The other states a reply turn in *state* may choose: where its ``ON_REPLY`` edges lead."""
+        return tuple(edge.to_state for edge in self.edges
+                     if edge.from_state is state and edge.when is ON_REPLY and edge.to_state is not state)
+
+    def entity_name(self, entity) -> str:
+        """How *entity* is named in an error: the machine and its id."""
+        return f"{self.name}:{self.person(entity).key}"
 
     # ── Running ──
 
@@ -159,23 +159,17 @@ class MailMachine(Machine):
         return self.history(entity_id)[-1].at
 
     def rest_of(self, entity) -> Rest:
-        """Where *entity* rests, since when, and the follow-ups sent since it got there."""
-        moves = self.history(self.key(entity))
-        newest = moves[-1]
-        sent = 0
-        for move in reversed(moves):
-            if move.from_state != move.to_state:
-                break
-            sent += "follow_up" in (move.decision or {})
-        return Rest(self.states(newest.to_state), newest.at, sent)
+        """Where *entity* rests, and since when."""
+        newest = self.history(self.person(entity).key)[-1]
+        return Rest(self.states(newest.to_state), newest.at)
 
-    # ── The channel ──
+    # ── Their messages ──
 
     def suppressed(self, entity) -> bool:
         """Whether *entity*'s address is on the suppression list."""
         from openoutsend.leads.suppression import is_suppressed
 
-        return is_suppressed(self.address(entity))
+        return is_suppressed(self.person(entity).address)
 
     def incoming(self, entity):
         """The message of *entity*'s waiting for this machine's answer, or ``None``.
@@ -185,18 +179,19 @@ class MailMachine(Machine):
         """
         if self.suppressed(entity):
             return None
-        message = channel.incoming(self.name, self.key(entity))
+        key = self.person(entity).key
+        message = channel.incoming(self.name, key)
         if message is None:
             return None
-        taken = self._not_the_models(entity)
-        return channel.incoming(self.name, self.key(entity), left=taken) if taken else message
+        taken = self._not_the_models(key)
+        return channel.incoming(self.name, key, left=taken) if taken else message
 
-    def _not_the_models(self, entity) -> frozenset:
+    def _not_the_models(self, key) -> frozenset:
         """The ids of the messages this machine's log says are not the model's to answer:
         each one a turn left for a person, and each one a state's own handler read (the
         ``read`` its move logged)."""
         taken = set()
-        for move in self.history(self.key(entity)):
+        for move in self.history(key):
             decision = move.decision or {}
             if left_for_a_person(decision) and decision.get("answering"):
                 taken.add(decision["answering"])
@@ -208,30 +203,43 @@ class MailMachine(Machine):
         machine's thread, that nothing of ours has answered. Nobody suppressed is."""
         from openoutsend.emails.contacts import owed_an_answer
 
-        return not self.suppressed(entity) and owed_an_answer(self.address(entity)) is not None
+        return not self.suppressed(entity) and owed_an_answer(self.person(entity).address) is not None
+
+    def has_written(self, entity) -> bool:
+        """Whether they ever wrote in a thread kept against *entity*, answered or not."""
+        return channel.has_written(self.name, self.person(entity).key)
+
+    def opens_a_thread(self, entity) -> bool:
+        """Whether the next email to *entity* goes under a subject of its own: they have no
+        thread, or their newest holds nothing we sent."""
+        return channel.opens_a_thread(self.name, self.person(entity).key)
 
     def stop(self, entity) -> None:
         """Put *entity*'s address on the suppression list: they asked to be left alone.
         Every machine reads the list before a send."""
         from openoutsend.leads.suppression import suppress_email
 
-        suppress_email(self.address(entity), reason=STOP_REASON, leaving=entity)
+        suppress_email(self.person(entity).address, reason=STOP_REASON, leaving=entity)
+
+    # ── What the model reads ──
 
     def frame(self, entity) -> str:
-        """The system prompt a message to *entity* is written inside: the library's
-        variables for their address, then this machine's own for the entity."""
+        """The system prompt a message to *entity* is written inside: the folder's frame, or
+        the library's, for the person."""
         from openoutsend.core.agents.prompt import frame_for
 
-        return frame_for(self.address(entity), self.variables(entity), profile=self.profile(entity),
-                         template=self.frame_template, now=now())
+        person = self.person(entity)
+        return frame_for(person.address, person.variables, profile=person.profile,
+                         template=self.folder.frame() if self.folder else None, now=now())
 
     def bring_facts_up_to_date(self, entity) -> None:
         """Read what is new about *entity* (their profile, their messages, what we sell
         them) into the facts about them, before the model writes to them."""
         from openoutsend.emails.facts import bring_up_to_date
 
-        ours = self.variables(entity)
-        bring_up_to_date(self.address(entity), profile=self.profile(entity),
+        person = self.person(entity)
+        ours = person.variables
+        bring_up_to_date(person.address, profile=person.profile,
                          product=ours.get("product_docs") or "", target=ours.get("campaign_target") or "")
 
     def conversation(self, entity) -> list:
@@ -239,14 +247,16 @@ class MailMachine(Machine):
         from openoutsend.core.agents.history import messages
         from openoutsend.emails.contacts import timeline
 
-        return messages(timeline(self.address(entity)), now())
+        return messages(timeline(self.person(entity).address), now())
 
     def transcript(self, entity) -> str:
         """Every turn with *entity*'s address, in any machine, as text, for a session reading a brief."""
         from openoutsend.core.agents.history import transcript
         from openoutsend.emails.contacts import timeline
 
-        return transcript(timeline(self.address(entity)), now())
+        return transcript(timeline(self.person(entity).address), now())
+
+    # ── The sends ──
 
     def send(self, entity, subject: str, body: str, *, mailbox, prompt: str = ""):
         """Open a thread kept against *entity* with one email from *mailbox*; returns its row.
@@ -255,18 +265,32 @@ class MailMachine(Machine):
         the email was written from, recorded for the history a later turn reads.
         """
         to_address = self._sendable_address(entity)
+        person = self.person(entity)
         return channel.open_thread(
-            self.name, self.key(entity), mailbox, to_address, subject, body,
-            prompt=prompt, unsubscribe_url=self.unsubscribe_url(entity),
+            self.name, person.key, mailbox, to_address, subject, body,
+            prompt=prompt, unsubscribe_url=person.unsubscribe_url,
         )
+
+    def send_step(self, entity, step, message: str, *, subject: str = "", prompt: str = ""):
+        """Send *message*, the email of the folder's file *step*, to *entity*; returns its row.
+
+        It goes in their newest thread. Somebody with none gets one opened from
+        ``Person.mailbox``; there, and in a thread that holds nothing we sent, it goes under
+        *subject*. The row records the step and the folder's name.
+        """
+        if not subject and self.opens_a_thread(entity):
+            raise OutsendError(f"{step.path}: opens a thread with {self.entity_name(entity)}, so it needs a Subject: line")
+        mailbox = self.person(entity).mailbox
+        return self._in_newest_thread(entity, message, subject=subject, mailbox=mailbox, prompt=prompt,
+                                      step=step, sequence=self.folder.name)
 
     def answer(self, entity, body: str, *, prompt: str = ""):
         """Send *body* as the answer to *entity*'s incoming message, in its thread."""
         self._sendable_address(entity, answering=True)
         message = self.incoming(entity)
         if message is None:
-            raise OutsendError(f"{self.name}:{self.key(entity)} has no message waiting for an answer")
-        return channel.answer(message, body, prompt=prompt, unsubscribe_url=self.unsubscribe_url(entity))
+            raise OutsendError(f"{self.entity_name(entity)} has no message waiting for an answer")
+        return channel.answer(message, body, prompt=prompt, unsubscribe_url=self.person(entity).unsubscribe_url)
 
     def follow_up(self, entity, body: str, *, prompt: str = "", subject: str | None = None, mailbox=None):
         """Send *body* in *entity*'s newest thread, with nothing of theirs to answer.
@@ -275,17 +299,21 @@ class MailMachine(Machine):
         by this email, and a thread holding only what they sent goes under *subject*
         too; without them a follow-up with no thread to go in raises.
         """
+        return self._in_newest_thread(entity, body, subject=subject or "", mailbox=mailbox, prompt=prompt)
+
+    def _in_newest_thread(self, entity, body: str, *, subject: str, mailbox, **recorded):
+        """Send *body* in *entity*'s newest thread, or open one from *mailbox* under *subject*."""
         to_address = self._sendable_address(entity)
-        if subject is not None and not channel.threads_of(self.name, self.key(entity)).exists():
-            return channel.open_thread(self.name, self.key(entity), mailbox, to_address, subject, body,
-                                       prompt=prompt, unsubscribe_url=self.unsubscribe_url(entity))
-        return channel.follow_up(self.name, self.key(entity), to_address, body, prompt=prompt,
-                                 unsubscribe_url=self.unsubscribe_url(entity), subject=subject or "")
+        person = self.person(entity)
+        recorded["unsubscribe_url"] = person.unsubscribe_url
+        if mailbox is not None and subject and not channel.threads_of(self.name, person.key).exists():
+            return channel.open_thread(self.name, person.key, mailbox, to_address, subject, body, **recorded)
+        return channel.follow_up(self.name, person.key, to_address, body, subject=subject, **recorded)
 
     def _sendable_address(self, entity, *, answering: bool = False) -> str:
         """*entity*'s address, once the guard lets an email go to it: never to someone
         suppressed, and only an answer to someone owed one."""
-        to_address = self.address(entity)
+        to_address = self.person(entity).address
         if self.suppressed(entity):
             raise OutsendError(f"{to_address} is on the suppression list")
         if not answering and self.owed_an_answer(entity):
@@ -296,38 +324,65 @@ class MailMachine(Machine):
 # ── Build-time checks ──
 
 
-def _check_reply(states: type[States], reply: Reply) -> None:
-    """Every state a reply names (``ends``, ``leaves``) is one of the machine's."""
-    for name in (*reply.ends, *reply.leaves):
-        if not any(name in (state, state.value, state.name) for state in states):
-            raise MachineError(f"reply= names {name!r}, which is not a state of {states.__name__}")
+def _check_reply(states: type[States], reply: Reply, folder: Folder | None) -> None:
+    """Every state ``leaves`` names is the machine's, and each state that takes a turn has a
+    file to answer from."""
+    for left in reply.leaves:
+        if not any(names(left, state) for state in states):
+            raise MachineError(f"reply= names {left!r}, which is not a state of {states.__name__}")
+    for value in folder.state_replies if folder else ():
+        if not any(state.value == value and reply.takes(state) for state in states):
+            raise MachineError(f"{value}.reply.j2 answers in {value!r}, which is not a state of "
+                               f"{states.__name__} that takes a reply turn")
+    for state in states:
+        if reply.takes(state) and (folder is None or folder.reply_in(state) is None):
+            raise MachineError(f"nothing says how to answer in {state.name}: "
+                               f"give the machine a folder= with a reply.j2 or a {state.value}.reply.j2")
 
 
 def _missing_self_edges(states: type[States], edges: list, reply: Reply) -> list:
-    """An edge to itself for each state that takes a reply turn and has none: an
-    answer is a move from the state to itself."""
+    """An ``ON_REPLY`` edge to itself for each state that takes a reply turn and has none:
+    an answer is a move from the state to itself."""
     has_one = set()
-    for pair in edges:
-        if isinstance(pair, tuple) and len(pair) == 2:
-            sources, target = pair
+    for edge in edges:
+        if isinstance(edge, tuple) and len(edge) == 3 and edge[2] is ON_REPLY:
+            sources, target = edge[:2]
             if target in (sources if isinstance(sources, tuple) else (sources,)):
                 has_one.add(target)
-    return [(state, state) for state in states if reply.takes(state) and state not in has_one]
+    return [(state, state, ON_REPLY) for state in states if reply.takes(state) and state not in has_one]
 
 
-def _check_mail_handlers(states: type[States], targets: dict) -> None:
-    """A wait must know where it runs out to; a conversation needs a way to stay.
+def _check_replies_are_taken(machine: MailMachine) -> None:
+    """An ``ON_REPLY`` edge leaves a state where the machine answers: nothing else takes it."""
+    for edge in machine.edges:
+        if edge.when is ON_REPLY and (machine.reply is None or not machine.reply.takes(edge.from_state)):
+            raise MachineError(f"{edge.from_state.name} -> {edge.to_state.name} is taken on a reply, "
+                               f"but {edge.from_state.name} takes no reply turn")
+
+
+def _check_mail_handlers(machine: MailMachine) -> None:
+    """A wait must know where it runs out to, and a file's state where its email leads.
 
     Only the handlers given to a state are seen here. One a function hands over to is
     checked when it runs.
     """
-    for state in states:
-        handler = state.handler
-        if not isinstance(handler, Wait):
-            continue
-        if isinstance(handler, Recheck) and state not in targets[state]:
-            raise MachineError(f"{state.name} holds a Recheck but has no edge back to itself")
-        try:
-            handler.target(state, targets[state])
-        except OutsendError as error:
-            raise MachineError(str(error)) from None
+    for state in machine.states:
+        handler, targets = state.handler, machine._offered_from(state)
+        if isinstance(handler, Wait):
+            try:
+                handler.target(state, targets)
+            except OutsendError as error:
+                raise MachineError(str(error)) from None
+        if isinstance(handler, SendEmail):
+            _check_email_state(machine, state, handler, targets)
+
+
+def _check_email_state(machine: MailMachine, state, handler: SendEmail, targets: tuple) -> None:
+    """*state* sends a file of the machine's folder, and has one edge with no condition to
+    another state: where its email takes the entity."""
+    if machine.folder is None or machine.folder.steps.get(state.value) != handler.step:
+        raise MachineError(f"{state.name} sends {handler.label}, which is not its file in the machine's folder=")
+    others = [target for target in targets if target is not state]
+    if len(others) != 1:
+        raise MachineError(f"{state.name} sends {handler.label} and has {len(others)} edges with no condition to "
+                           "another state: it needs exactly one, where its email leads")

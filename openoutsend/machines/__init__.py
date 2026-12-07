@@ -1,30 +1,43 @@
-"""What an `agentic_fsm` machine needs to write to people by email: `Wait`, which rests
-for a time, `Recheck`, which follows up while they are quiet and lets them go on
-silence, and `Reply`, the turn the machine takes in every state when they write.
+"""What an `agentic_fsm` machine needs to write to people by email: a `Folder` whose files
+are states, each an email that goes and moves them on, `Wait`, which rests for a time, and
+`Reply`, the turn the machine takes in every state when they write.
+
+    emails/request/
+      reply.j2                        how whoever writes is answered, in any state
+      1-which_country.prompt.j2       asked at once; the model writes it
+      2-still_there-4d.email.j2       four days later, sent as written
 
     from datetime import timedelta
-    from agentic_fsm import FinalState, InitialState, State, States
-    from openoutsend.machines import MailMachine, Recheck, Reply
+    from agentic_fsm import FinalState, InitialState, State
+    from openoutsend.machines import ON_REPLY, Folder, MailMachine, Person, Reply, Wait
 
-    class Request(States):
-        received = InitialState("Just arrived", handler=ask)    # calls requests.send(...)
-        asked    = State("We asked them a question", handler=Recheck(
-            follow_ups=[timedelta(days=2), timedelta(days=4)],   # written by the model
-            prompt="They were asked to narrow the request. ...",
-            rests=timedelta(days=5), to="dropped",               # silence after the last one
-        ))
-        accepted = FinalState("Their answer makes the request workable")
-        dropped  = FinalState("They declined, withdrew, or never answered")
+    FOLDER = Folder(Path(__file__).parent / "emails/request")
+    S = FOLDER.states(                                 # a state per file, plus these
+        "Request",
+        received=InitialState("Just arrived", handler=read_it),
+        quiet=State("Every question has gone", handler=Wait(rests=timedelta(days=5))),
+        accepted=FinalState("Their answer makes the request workable"),
+        dropped=FinalState("They declined, withdrew, or never answered"),
+    )
 
     EDGES = [
-        (Request.received, Request.asked),
-        (Request.asked,    Request.accepted),
-        (Request.asked,    Request.dropped),
+        ((S.which_country, S.still_there), S.dropped, withdrawn),            # a function says so
+        (S.received, S.which_country),
+        (S.which_country, S.still_there),                                     # its email was sent
+        (S.still_there, S.quiet),
+        (S.quiet, S.dropped),
+        ((S.which_country, S.still_there, S.quiet), S.accepted, ON_REPLY),   # the model chose it
     ]
-    requests = MailMachine(
-        Request, EDGES, load=get_request, address=lambda r: r.email,
-        reply=Reply(prompt="Answer what they ask. ...", ends=("accepted", "dropped")),
-    )
+
+    class Asker(Person):
+        variables = property(lambda self: {"country": self.entity.country})
+        mailbox = property(lambda self: the_box())
+
+    requests = MailMachine(S, EDGES, load=get_request, person=Asker, folder=FOLDER, reply=Reply())
+
+**The folder is the machine's emails and prompts; the edges are code.** An edge is taken
+because its state's email was sent, because a function says so, or because the model chose
+it on a reply (``ON_REPLY``). No prompt is passed through code.
 
 `agentic_fsm` keeps no clock and knows no channel: when a move is tried is its caller's
 job. Scheduling and the thread are this package's, built from what the library has: a
@@ -32,23 +45,25 @@ handler that says "not now", an edge from a state to itself, a log whose newest 
 says when the entity last moved, and one seam (`Machine.handler_of`) where the reply
 turn goes ahead of every state's own handler.
 
-**Three words.** A reply is theirs, and the machine answers it in whatever state they
-are: they stay there (a move from the state to itself), or the turn says stop, leaves
-the message for a person, or ends them in a state the machine allows. A follow-up is
-ours, sent in silence by a `Recheck`. A step is a sequence's email (`leads/`).
+**A reply is answered in whatever state they are**: they stay there (a move from the state
+to itself), or the turn says stop, leaves the message for a person, or takes one of the
+state's ``ON_REPLY`` edges. An email moves them to the next state as it goes, so whoever
+answers one writes from the state after it.
 
 **No state is a conversation.** What ties the emails to one person together is their
 contact, one per product: its timeline and its facts (`emails/contacts.py`,
 `emails/facts.py`), which every model call about that product reads, whichever machine
 makes it.
 
-**Nobody owed an answer gets anything else.** A `Recheck` says "not now" for them, and
+**Nobody owed an answer gets anything else.** An email's state says "not now" for them, and
 the machine refuses the send (`MailMachine._sendable_address`).
 
-A wait counts from the entity's newest move, so an answered reply delays what comes
-next and uses no follow-up up.
+A wait and an email's days count from the entity's newest move, so an answered reply delays
+what comes next.
 """
-from openoutsend.machines.handlers import FollowUp, FollowUpTurn, Recheck, Reply, Turn, Wait
+from openoutsend.machines.folder import Folder
+from openoutsend.machines.handlers import ON_REPLY, Reply, Turn, Wait
 from openoutsend.machines.machine import MailMachine
+from openoutsend.machines.person import Person
 
-__all__ = ["FollowUp", "FollowUpTurn", "MailMachine", "Recheck", "Reply", "Turn", "Wait"]
+__all__ = ["ON_REPLY", "Folder", "MailMachine", "Person", "Reply", "Turn", "Wait"]

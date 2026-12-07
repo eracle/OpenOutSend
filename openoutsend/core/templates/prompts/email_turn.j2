@@ -1,0 +1,10 @@
+{# What writing one email of a folder decides (machines/emailing.py), after the frame. `state` is
+   where they go once it is sent, `subject` whether the model writes the subject too. #}
+## Your move
+
+Read the messages so far, then the instructions that come last, and write the email they ask for.
+
+Set `to` to `{{ state }}` and write `message`: a short message as described under How to Write, with no subject line and no signature.
+{% if subject %}
+This email opens the thread, so write its `subject` too: short and specific, like a real person wrote it, not salesy.
+{% endif %}

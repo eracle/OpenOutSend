@@ -35,8 +35,8 @@ class Plan:
     """What the send guards chose for one send: the box, and the move it opens with.
 
     ``body`` set means a calling agent wrote the email (``send --agent-draft``), with
-    the ``subject`` a thread's first email needs and the rendered ``prompt`` it was
-    handed, recorded on the send as the model's would be.
+    the ``subject`` a thread's first email needs when its file has none, and the rendered
+    ``prompt`` it was handed, recorded on the send as the model's would be.
     """
 
     box: object
@@ -89,20 +89,21 @@ def send_step(deal, step, plan: Plan) -> bool:
 def _written(deal, step, plan: Plan, prompt_line, opens: bool) -> tuple[str, str, str]:
     """``(subject, message, prompt)`` of the email to send: drafted, rendered, or written.
 
-    The subject is ``""`` for an email that goes in an existing thread, and the prompt
-    is ``""`` for an email step, which was written from none.
+    The subject is the file's ``Subject:`` line, or what whoever wrote the email gave; an
+    email that goes in an existing thread leaves it unused. The prompt is ``""`` for an
+    email step, which was written from none.
     """
     from openoutsend.core.agents.outreach import write_email
 
-    if plan.body:
-        return plan.subject, plan.body, plan.prompt
     if step.is_email:
         fields = step_fields(deal, None)
         subject, message = step.opening(**fields) if opens else step.written(**fields)
         return subject, message, ""
-    prompt = step.render(**step_fields(deal, prompt_line))
-    email = write_email(deal, prompt, opener=opens)
-    return email.subject or "", email.message, prompt
+    subject, prompt = step.written(**step_fields(deal, prompt_line))
+    if plan.body:
+        return subject or plan.subject, plan.body, plan.prompt
+    email = write_email(deal, prompt, opener=opens and not subject)
+    return subject or email.subject or "", email.message, prompt
 
 
 def _open_thread(deal, mailbox, subject: str, message: str, prompt_line, prompt: str, step) -> None:
@@ -165,13 +166,16 @@ def _send_in_thread(deal, message: str, prompt_line, prompt: str, step) -> None:
 
 
 def step_fields(deal, prompt_line) -> dict:
-    """What a step file's ``{{ field }}`` can name: the lead's record, the fields piped
-    for this sequence over it, and the drawn move.
+    """What a file of the deal's folder can name (``{{ field }}``), a step, a reply or the
+    frame: the lead's record, the fields piped for this sequence over it, the install's
+    product, campaign and booking link, and the drawn move.
 
     ``prompt_line`` is always defined — ``""`` when none was drawn — so a step can test
     ``{% if prompt_line %}`` under ``StrictUndefined``.
     """
-    lead = deal.lead
+    from openoutsend.core.config import current
+
+    lead, config = deal.lead, current()
     return {
         "first_name": lead.first_name,
         "last_name": lead.last_name,
@@ -181,6 +185,9 @@ def step_fields(deal, prompt_line) -> dict:
         "linkedin_url": lead.linkedin_url,
         "email": lead.email,
         **deal.fields,
+        "product_docs": config.product_docs or "",
+        "campaign_target": config.campaign_target or "",
+        "booking_link": config.booking_link or "",
         "prompt_line": prompt_line.prompt if prompt_line else "",
     }
 

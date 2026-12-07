@@ -5,17 +5,19 @@ asked, and a real last note. Copy the folder, rewrite the prompts for your produ
 your own git.
 
 ```
-E0-1d-thanks-and-one-question.prompt.j2     the business day after the demo
-E1-3d-the-thing-they-asked-about.prompt.j2  3 business days after E0
-E2-5d-last-note.prompt.j2                   5 business days after E1
-leads.jsonl                                 one lead, as your export would print it
+0-thanks_and_one_question-1d.prompt.j2  the business day after the demo
+1-what_they_asked_about-3d.prompt.j2    3 business days after that
+2-last_note-5d.prompt.j2                5 business days after that
+leads.jsonl                             one lead, as your export would print it
 ```
 
+- **Each file opens with a comment**, `{# … #}`, that says where the lead is when it is due. The
+  model never reads it.
 - **`{{ field }}` is filled in from the piped line** before the prompt reaches the model:
   `{{ demo_notes }}`, `{{ open_question }}`, `{{ booking_url }}`. A field the line lacks fails that
   lead.
-- **`start_at` is the demo.** `E0` counts its one business day from it. Set it to the demo's real
-  date before you pipe the line: a `start_at` already past `E0`'s grace skips that step.
+- **`start_at` is the demo.** Step 0 counts its one business day from it. Set it to the demo's real
+  date before you pipe the line: a `start_at` already past step 0's grace skips that step.
 - **`"stop": true` ends it.** Re-pipe the line when the call is booked.
 
 ## The whole loop

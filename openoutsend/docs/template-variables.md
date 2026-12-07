@@ -9,18 +9,18 @@ There is **no Voyager profile dict**: the browser/scraping channel was removed. 
 **From the library, for anybody it writes to**, read off the store by their address and the product in force (`library_variables`):
 
 - **Seller identity**: `self_name`, the operator's name (`core/operator.py:seller_full_name()`), used to keep the LLM from misattributing greetings in a reply.
-- **`facts`**: what we know about them, from their profile and their own messages (`emails/facts.py`), brought up to date before the call. While there are none, the frame shows **`profile`** in their place: the text the machine knows about the person (`MailMachine(profile=)`), which the facts are extracted from. A deal's is the lead's stored `profile_text` (headline, company description, title, seniority, industry, location).
+- **`facts`**: what we know about them, from their profile and their own messages (`emails/facts.py`), brought up to date before the call. While there are none, the frame shows **`profile`** in their place: the text the machine knows about the person (`Person.profile`, `machines/person.py`), which the facts are extracted from. A deal's is the lead's stored `profile_text` (headline, company description, title, seniority, industry, location).
 - **`today`**, the date the email is written.
 - **`days_since_our_last_email`** and **`unanswered_in_a_row`**: how long ago we last wrote, and how many of our emails in a row they have not answered. Left out for someone we never wrote to.
 
-**From the machine, for its entity** (`MailMachine(variables=)`, a function of the entity called at each render and never stored). A deal's are `core/agents/outreach.deal_variables`:
+**From the machine, for the person** (`Person.variables`, read at each render and never stored). The same names fill every file of the folder: its steps, its replies and its frame. One that shares a name with the library's (`facts`, `today`) gives way to it in the frame. A deal's are what a step file receives (below), among them:
 
 - **Campaign context**: `product_docs`, `campaign_target` and `booking_link`, from the install's config (`OUTSEND_PRODUCT_DOCS`, `OUTSEND_CAMPAIGN_TARGET`, `OUTSEND_BOOKING_LINK`).
 
-The product, target and booking link sections are left out when empty, so a machine that declares none gets a frame without them. A machine with a block of its own to add passes a template that extends the frame and fills `{% block machine %}`, which sits under the facts (`MailMachine(frame=)`):
+The product, target and booking link sections are left out when empty, so a machine that declares none gets a frame without them. A folder with a block of its own to add holds a `frame.j2` that extends the library's and fills `{% block machine %}`, which sits under the facts:
 
 ```jinja
-{% extends "frame.j2" %}
+{% extends "outsend/frame.j2" %}
 {% block machine %}
 
 ## Their Request
@@ -32,7 +32,7 @@ The frame carries the rules every message shares: the Mom Test strategy (discove
 
 ## What a step file receives
 
-A step file (`core/sequences.py`) is rendered before the model reads it, with the fields `emails/steps/send.step_fields` builds: the lead's fields, every other key the piped line carried for this sequence (`Deal.fields`, any JSON value: a link, a list of leads), and `prompt_line`, the drawn move's text. A `{{ field }}` the deal does not carry is an error for that deal, never an empty string.
+A step file (`core/sequences.py`) is rendered before the model reads it, with the fields `emails/steps/send.step_fields` builds: the lead's fields, every other key the piped line carried for this sequence (`Deal.fields`, any JSON value: a link, a list of leads), the campaign context above, and `prompt_line`, the drawn move's text. The folder's `reply.j2` gets the same. A `{{ field }}` the deal does not carry is an error for that deal, never an empty string.
 
 ## The history
 
@@ -40,4 +40,4 @@ A step file (`core/sequences.py`) is rendered before the model reads it, with th
 
 ## Output
 
-A step returns an `Email{subject?, message}` (`core/agents/outreach.py`): `subject` is required on an opener and omitted in thread. The turn that answers a reply returns a `DealTurn{to, message?, stop?, outcome?}` (`leads/conversing.py`): `message` when it answers and the deal stays where it is, `stop` when they asked to be left alone, `outcome` when it ends the deal. Neither says when to speak next: nothing is scheduled by the model.
+A step returns an `Email{subject?, message}` (`core/agents/outreach.py`): `subject` is required on an opener whose file has no `Subject:` line, and unused otherwise. The turn that answers a reply returns a `DealTurn{to, message?, stop?, outcome?}` (`leads/conversing.py`): `message` when it answers and the deal stays where it is, `stop` when they asked to be left alone, `outcome` when it ends the deal. Neither says when to speak next: nothing is scheduled by the model.

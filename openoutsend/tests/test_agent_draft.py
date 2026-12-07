@@ -24,7 +24,7 @@ from openoutsend.leads.models import Outcome, PendingDraft
 from openoutsend.leads.states import COMPLETED, CLOSING, awaiting, machine_name, sending
 from openoutsend.send_pass import run_send_pass
 from openoutsend.tests.emails import maillog
-from openoutsend.tests.factories import DealFactory, LeadFactory, UserFactory, put_in_state
+from openoutsend.tests.factories import DealFactory, LeadFactory, UserFactory, put_in_state, write_folder
 
 pytestmark = pytest.mark.django_db
 
@@ -45,8 +45,8 @@ def _in_thread(deal, box) -> Thread:
 def _past_its_opener(tmp_path, box, **kwargs):
     """A deal in a two-step sequence whose opener went out long enough ago that ``E1``
     is due: its wait has run out, and the pass makes it due."""
-    (tmp_path / "E0-open.prompt.j2").write_text("Open to {{ first_name }}.")
-    (tmp_path / "E1-2d-steer.prompt.j2").write_text("Steer the list for {{ product }}.")
+    write_folder(tmp_path, {"0-open.prompt.j2": "Open to {{ first_name }}.",
+                            "1-steer-2d.prompt.j2": "Steer the list for {{ product }}."})
     deal = DealFactory(
         lead=LeadFactory(email="lead@acme.com", first_name="Ada"),
         mailbox=box, sequence=key(str(tmp_path)), fields={"product": "portraits"},
@@ -87,7 +87,7 @@ class TestStoppingForAnOpener:
 
         payload = raised.value.payload
         assert payload["profile_text"] == "cto at acme"
-        assert (payload["step"], payload["subject"]) == ("E0-opener.prompt.j2", "")
+        assert (payload["step"], payload["subject"]) == ("0-opener.prompt.j2", "")
         assert PendingDraft.objects.filter(deal=deal).count() == 1
         assert deal.state == sending(0)
 
@@ -183,6 +183,23 @@ class TestResumingWithAnAnswer:
         assert not isinstance(raised.value, DraftPending)
         assert PendingDraft.objects.get(deal=deal).body == ""
 
+    def test_an_opener_whose_file_has_a_subject_is_answered_with_a_body_alone(self, no_mail, tmp_path):
+        UserFactory()
+        write_folder(tmp_path, {"0-open.prompt.j2": "Subject: your ten leads\n\nAsk them."})
+        deal = DealFactory(lead=LeadFactory(email="lead@acme.com"), sequence=key(str(tmp_path)))
+        box = maillog.mailbox()
+
+        with pytest.raises(DraftPending) as raised:
+            run_send_pass(agent_draft=AgentDraft(active=True))
+        with patch("openoutsend.planner.free_for_first_email", return_value=box), \
+                patch("openoutsend.emails.sender._deliver"):
+            run_send_pass(agent_draft=AgentDraft(active=True, body="Which was wrong?"))
+
+        assert (raised.value.payload["subject"], raised.value.payload["prompt"]) == ("your ten leads", "Ask them.")
+        sent = Message.objects.get(direction=Direction.OUTBOUND)
+        assert (sent.subject, sent.body_text, sent.prompt) == ("your ten leads", "Which was wrong?", "Ask them.")
+        assert deal.state == CLOSING
+
     def test_a_send_that_fails_keeps_the_answer_for_the_next_pass(self, no_mail):
         UserFactory()
         deal = _waiting()
@@ -224,7 +241,7 @@ class TestALaterStep:
             run_send_pass(agent_draft=AgentDraft(active=True))
 
         payload = raised.value.payload
-        assert payload["step"] == "E1-2d-steer.prompt.j2"
+        assert payload["step"] == "1-steer-2d.prompt.j2"
         assert payload["prompt"] == "Steer the list for portraits."
         assert payload["subject"] == "Which of the ten was wrong?"
         assert PendingDraft.objects.filter(deal=deal).count() == 1
@@ -378,7 +395,7 @@ class TestAReply:
             run_send_pass(agent_draft=AgentDraft(active=True))
 
         assert raised.value.payload["lead_id"] == stepping.lead.public_id
-        assert raised.value.payload["step"] == "E1-2d-steer.prompt.j2"
+        assert raised.value.payload["step"] == "1-steer-2d.prompt.j2"
         assert PendingDraft.objects.get().deal == stepping
 
     def test_a_draft_owed_nothing_any_more_is_dropped(self, no_mail, site_config):

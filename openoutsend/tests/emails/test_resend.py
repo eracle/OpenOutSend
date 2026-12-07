@@ -261,13 +261,10 @@ def _first_contact(box, sequence):
 @pytest.fixture
 def two_sequences(tmp_path):
     """The folders ``relaunch`` and ``sample-to-order``, one email each, known to this run."""
-    from openoutsend.core.sequences import key
+    from openoutsend.tests.factories import sequence_folder
 
     for name in ("relaunch", "sample-to-order"):
-        folder = tmp_path / name
-        folder.mkdir()
-        (folder / "E0-first.email.j2").write_text("Subject: Hi\n\nHello.\n")
-        key(str(folder))
+        sequence_folder(tmp_path, name, {"0-first.email.j2": "Subject: Hi\n\nHello.\n"})
 
 
 @pytest.mark.django_db

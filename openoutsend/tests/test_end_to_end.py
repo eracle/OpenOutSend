@@ -34,10 +34,10 @@ LEAD = {"lead_id": "req-412", "email": "asha@example.com", "first_name": "Asha",
 SUBJECT = "Your ten leads"
 
 STEPS = {
-    "E0-2d-which-was-wrong.prompt.j2":
+    "0-which_was_wrong-2d.prompt.j2":
         "Ask {{ first_name }} which lead was wrong. They sell {{ product }}.",
-    "E1-3d-steer-the-list.prompt.j2": "Offer to steer the list for {{ product }}.",
-    "E2-5d-last-one.prompt.j2": "Last note to {{ first_name }}.",
+    "1-steer_the_list-3d.prompt.j2": "Offer to steer the list for {{ product }}.",
+    "2-last_one-5d.prompt.j2": "Last note to {{ first_name }}.",
 }
 
 EVERY_STEP = [
@@ -310,8 +310,8 @@ def test_a_lead_arriving_after_e0s_grace_opens_with_the_next_step_on_its_own_day
     """`E0` was due six days before the lead arrived and is skipped. `E1` is due ten
     working days after `E0` *was due*, not after the deal came to wait for it."""
     late = sequence_folder(tmp_path, "late-arrival", {
-        "E0-1d-first.prompt.j2": "First note to {{ first_name }}.",
-        "E1-10d-second.prompt.j2": "Second note to {{ first_name }}.",
+        "0-first-1d.prompt.j2": "First note to {{ first_name }}.",
+        "1-second-10d.prompt.j2": "Second note to {{ first_name }}.",
     })
     _enrol(late, start_at=(timezone.now() - timedelta(days=7)).isoformat())
     step, due = opening_step(_deal(), named(late))
@@ -408,8 +408,8 @@ def test_the_example_sends_its_three_steps_from_the_piped_fields(site_config):
 
 
 EMAILS = {
-    "E0-ten-free.email.j2": "{# R1 #}\nSubject: Ten leads, free\n\nHi,\n\nTen free, {{ product }}.",
-    "E1-4d-what-it-looks-like.email.j2": "Hi again,\n\nHere is one for {{ product }}.",
+    "0-ten_free.email.j2": "{# R1 #}\nSubject: Ten leads, free\n\nHi,\n\nTen free, {{ product }}.",
+    "1-what_it_looks_like-4d.email.j2": "Hi again,\n\nHere is one for {{ product }}.",
 }
 
 

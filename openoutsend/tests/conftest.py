@@ -90,4 +90,4 @@ def site_config(db, operator, monkeypatch):
 def two_steps(tmp_path):
     """A two-step folder of prompts, for a deal whose later step is due."""
     return sequence_folder(tmp_path, "two-steps", {
-        "E0-open.prompt.j2": "Open.", "E1-3d-steer.prompt.j2": "Steer."})
+        "0-open.prompt.j2": "Open.", "1-steer-3d.prompt.j2": "Steer."})
