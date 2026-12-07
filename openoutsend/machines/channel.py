@@ -6,7 +6,8 @@ whoever is waiting for it. What is incoming is read off the mail log, never stor
 a thread's newest turn of theirs with no answer of ours after it.
 
 The threads say who answers, not what is read: what a turn is written from is the
-person's whole timeline, across every machine (`emails/contacts.py`).
+person's whole timeline, across every machine that sells the same product
+(`emails/contacts.py`).
 """
 from __future__ import annotations
 

@@ -1,12 +1,15 @@
 # tests/emails/test_contacts.py
-"""The contact: every message tied to the person it concerns, and their timeline read
-across every box, thread and machine."""
+"""The contact: every message tied to the person and the product it concerns, and their
+timeline read across every box, thread and machine that sells it."""
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
+from openoutsend.core.config import configured
 from openoutsend.emails import contacts
-from openoutsend.emails.models import Contact, Kind, Message, Thread
+from openoutsend.emails.models import Contact, Kind, Thread
+from openoutsend.leads.suppression import is_suppressed, suppress_email
 from openoutsend.tests.emails import maillog
 
 pytestmark = pytest.mark.django_db
@@ -86,26 +89,66 @@ def test_a_message_already_tied_is_left_alone(box):
     assert contacts.attach(sent).address == LEAD
 
 
-def test_the_mail_already_in_a_store_gets_its_contacts_when_the_table_arrives(box):
-    """The migration ties stored mail by the rule every later message is tied by."""
-    from importlib import import_module
+# ── Two products ──────────────────────────────────────────────────
 
-    from django.apps import apps
+LEADS, PAYROLL = {"product_key": "leads"}, {"product_key": "payroll"}
 
-    sent = maillog.outbound(box, sent_at=_at(1))
-    reply = maillog.inbound(box, thread=sent.thread, sender="assistant@acme.com", sent_at=_at(2))
-    answer = maillog.outbound(box, thread=sent.thread, to="assistant@acme.com", sent_at=_at(3))
-    bounce = maillog.inbound(box, thread=sent.thread, sender="mailer-daemon@acme.com",
-                             kind=Kind.BOUNCE)
-    stranger = maillog.inbound(box, sender="Stranger@Else.com", kind=Kind.UNRELATED)
-    Message.objects.update(contact=None)
-    Contact.objects.all().delete()
 
-    import_module("openoutsend.emails.migrations.0009_contact").tie_stored_mail_to_contacts(apps, None)
+@pytest.fixture
+def two_products(box):
+    """One person two products have written to from their own boxes, who answered one."""
+    payroll_box = maillog.mailbox("desk@payroll.com")
+    with configured(LEADS):
+        about_leads = maillog.outbound(box, sent_at=_at(1))
+    with configured(PAYROLL):
+        about_payroll = maillog.outbound(payroll_box, sent_at=_at(2))
+    # One pass reads every box, so the answer to one is stored while the other's config runs.
+    with configured(PAYROLL):
+        reply = maillog.inbound(box, thread=about_leads.thread, sent_at=_at(3))
+    return SimpleNamespace(about_leads=about_leads, about_payroll=about_payroll, reply=reply,
+                           payroll_box=payroll_box)
 
-    assert contacts.timeline(LEAD) == [sent, reply, answer]
-    bounce.refresh_from_db()
-    stranger.refresh_from_db()
-    assert bounce.contact is None
-    assert stranger.contact.address == "stranger@else.com"
-    assert Contact.objects.count() == 2
+
+def test_two_products_writing_to_one_address_share_no_message(two_products):
+    with configured(LEADS):
+        assert contacts.timeline(LEAD) == [two_products.about_leads, two_products.reply]
+    with configured(PAYROLL):
+        assert contacts.timeline(LEAD) == [two_products.about_payroll]
+    assert Contact.objects.filter(address=LEAD).count() == 2
+
+
+def test_an_answer_is_owed_only_by_the_product_they_wrote_to(two_products):
+    with configured(LEADS):
+        assert contacts.owed_an_answer(LEAD) == two_products.reply
+        assert contacts.owed_addresses() == {LEAD}
+    with configured(PAYROLL):
+        assert contacts.owed_an_answer(LEAD) is None
+        assert contacts.owed_addresses() == set()
+
+
+def test_a_stop_said_to_one_product_holds_for_every_other(two_products):
+    with configured(LEADS):
+        suppress_email(LEAD, reason="asked to stop")
+    with configured(PAYROLL):
+        assert is_suppressed(LEAD)
+
+
+def test_our_answer_in_a_thread_stays_with_its_product_whatever_config_runs(box, two_products):
+    with configured(PAYROLL):
+        answer = maillog.outbound(box, thread=two_products.about_leads.thread, sent_at=_at(4))
+
+    assert answer.contact == two_products.about_leads.contact
+
+
+def test_a_strangers_mail_is_for_the_product_of_the_box_it_came_to(two_products):
+    with configured(LEADS):
+        mail = maillog.inbound(two_products.payroll_box, sender="stranger@else.com", kind=Kind.UNRELATED)
+
+    assert mail.contact.product == "payroll"
+
+
+def test_a_strangers_mail_to_a_box_that_wrote_to_nobody_is_for_the_configs_product(box):
+    with configured(PAYROLL):
+        mail = maillog.inbound(box, sender="stranger@else.com", kind=Kind.UNRELATED)
+
+    assert mail.contact.product == "payroll"

@@ -52,7 +52,6 @@ def steps(site_config):
             patch("openoutsend.emails.steps.send.send_step") as send_step, \
             patch("openoutsend.core.agents.outreach.write_email",
                   return_value=Email(subject="Hi", message="Body")), \
-            patch("openoutsend.leads.summaries.materialize_profile_summary_if_missing"), \
             patch("openoutsend.emails.sender._deliver") as deliver:
         mail.side_effect = lambda: (order.append("read"), (0, 0, 0))[1]
         measure.side_effect = lambda: order.append("measure")

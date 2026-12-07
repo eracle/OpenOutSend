@@ -25,7 +25,7 @@ def setup(*, migrate: bool = True, config=None) -> None:
     goes to stderr, as everything narrated does; a migration that *fails* still raises,
     because that is a broken install and not an answer. ``migrate=False`` leaves the
     tables to a host that migrates its own database. They run on the config, since one
-    encrypts the stored passwords with its ``encryption_key``.
+    gives the stored contacts its ``product_key``.
     """
     import django
 

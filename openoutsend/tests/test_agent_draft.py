@@ -204,7 +204,6 @@ class TestResumingWithAnAnswer:
         box = maillog.mailbox()
 
         with patch("openoutsend.planner.free_for_first_email", side_effect=[box, None]), \
-                patch("openoutsend.leads.summaries.materialize_profile_summary_if_missing"), \
                 patch("openoutsend.core.agents.outreach.write_email",
                       return_value=Email(subject="Quick one", message="Hello.")) as write, \
                 patch("openoutsend.emails.sender._deliver"):

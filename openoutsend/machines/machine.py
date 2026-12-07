@@ -11,8 +11,8 @@ A machine given a `Reply` answers in every state: the handler it runs for a stat
 own otherwise.
 
 **No automated email goes to someone owed an answer** (`_sendable_address`): a message
-of theirs nothing of ours has answered, in any machine, one left for a person included.
-The answer to it is the one email that may go.
+of theirs nothing of ours has answered, in any machine that sells the same product
+(`emails/contacts.py`), one left for a person included. The answer to it is the one email that may go.
 
 `progress` stops after a move back to a state it already left, so it makes at most one
 turn or follow-up per call.
@@ -74,6 +74,12 @@ class MailMachine(Machine):
     render. ``frame`` is the source of a template that extends ``frame.j2`` with a
     block of the machine's own; left out, the library's frame is rendered.
 
+    ``profile`` is what is known about an entity beside their messages: a function of the
+    entity that returns text. The facts about them are extracted from it before the model
+    first writes to them, and again when it changes (``emails/facts.py``), so it holds
+    what describes the person and nothing that moves with each email. ``product_docs``
+    and ``campaign_target``, where ``variables`` returns them, guide which facts matter.
+
     ``reply`` is how the machine answers whoever writes, in every state (``Reply``,
     `machines/handlers.py`). Each state that takes a reply turn gets an edge to itself.
     Left out, nobody is answered by the machine, and whoever wrote is owed an answer
@@ -90,6 +96,7 @@ class MailMachine(Machine):
         key: Callable[[object], object] = lambda entity: entity.pk,
         unsubscribe_url: Callable[[object], str] = lambda entity: "",
         variables: Callable[[object], dict] = lambda entity: {},
+        profile: Callable[[object], str] = lambda entity: "",
         frame: str | None = None,
         reply: Reply | None = None,
         backend=DJANGO_BACKEND,
@@ -99,6 +106,7 @@ class MailMachine(Machine):
         self.key = key
         self.unsubscribe_url = unsubscribe_url
         self.variables = variables
+        self.profile = profile
         self.frame_template = frame
         self.reply = reply
         edges = list(edges)
@@ -214,8 +222,17 @@ class MailMachine(Machine):
         variables for their address, then this machine's own for the entity."""
         from openoutsend.core.agents.prompt import frame_for
 
-        return frame_for(self.address(entity), self.variables(entity),
+        return frame_for(self.address(entity), self.variables(entity), profile=self.profile(entity),
                          template=self.frame_template, now=now())
+
+    def bring_facts_up_to_date(self, entity) -> None:
+        """Read what is new about *entity* (their profile, their messages, what we sell
+        them) into the facts about them, before the model writes to them."""
+        from openoutsend.emails.facts import bring_up_to_date
+
+        ours = self.variables(entity)
+        bring_up_to_date(self.address(entity), profile=self.profile(entity),
+                         product=ours.get("product_docs") or "", target=ours.get("campaign_target") or "")
 
     def conversation(self, entity) -> list:
         """Every turn with *entity*'s address, in any machine, as the model's message history."""

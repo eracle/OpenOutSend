@@ -269,8 +269,6 @@ class TestSendStep:
         """Send cold's step to *deal*, the model's email stubbed. Returns the two mocks
         (the send, the model call) and whether it went."""
         with patch(
-            "openoutsend.leads.summaries.materialize_profile_summary_if_missing",
-        ), patch(
             "openoutsend.core.agents.outreach.write_email",
             return_value=Email(subject=subject, message=message),
         ) as write, patch(
@@ -404,8 +402,6 @@ class TestSendStep:
             return Email(subject="s", message="m")
 
         with patch(
-            "openoutsend.leads.summaries.materialize_profile_summary_if_missing",
-        ), patch(
             "openoutsend.core.agents.outreach.write_email",
             side_effect=write_while_they_opt_out,
         ), patch(

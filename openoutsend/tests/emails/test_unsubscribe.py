@@ -371,7 +371,6 @@ class TestSendGuards:
 
         with patch("openoutsend.core.agents.outreach.write_email",
                    side_effect=_suppress_then_write), \
-             patch("openoutsend.leads.summaries.materialize_profile_summary_if_missing"), \
              patch("openoutsend.emails.sender.send_email") as send:
             assert send_step(deal, cold().first, Plan(box)) is False
 

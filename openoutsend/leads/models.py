@@ -54,18 +54,10 @@ class Lead(models.Model):
     # written from. It crosses as text rather than as an extraction because
     # summarising *for a message* is this side's job: an opener wants the recent and
     # the specific where a verdict wants the durable, and one text derived twice with
-    # no rule for which wins is drift waiting to happen.
+    # no rule for which wins is drift waiting to happen. The facts extracted from it are
+    # kept on the contact at `email`, with what their messages taught
+    # (`emails/facts.py`), and read again when this text changes.
     profile_text = models.TextField(blank=True, default="")
-    # The facts extracted from that text — ``{"facts": [...]}``, built lazily on the
-    # first touch and never rebuilt (`leads/summaries.py`). Deleting the blob is the
-    # only way to ask for it again, and there is no reason to: the firmographics a
-    # lead was discovered with do not change under us.
-    #
-    # **Per lead, not per deal.** The finder kept its version on the Deal and
-    # conditioned the extraction on the campaign target, which is what made it tuned
-    # for a verdict rather than for an opener. What an opener wants — the specific and
-    # the distinguishing — is a property of the person, so it lives here.
-    profile_summary = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
     # Where this person reads the clock — an IANA name (`America/Chicago`), which

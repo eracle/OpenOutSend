@@ -454,13 +454,12 @@ class ModelTurn(Decide):
     def ask(self, prompt, entity, schema):
         """Put *prompt* to the install's model, inside the machine's frame for the entity and
         after everything that passed with them as its message history, once the facts about
-        them are up to date with what they wrote."""
+        them are up to date."""
         from openoutsend.core.llm import get_llm_model, run_agent_sync
-        from openoutsend.emails.facts import bring_up_to_date
         from openoutsend.machines.machine import running
 
         machine = running()
-        bring_up_to_date(machine.address(entity))
+        machine.bring_facts_up_to_date(entity)
         # The frame goes ahead of the agent's own instructions, which say what the turn decides.
         framed = [machine.frame(entity), self.asks]
         with self.agent.override(instructions=framed):

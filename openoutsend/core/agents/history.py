@@ -19,9 +19,10 @@ again: an old step's instructions (its language, its offer, a price that was nex
 sit beside today's and disagree with them. The model learns where things stand from what
 was said.
 
-**The whole timeline, verbatim and uncapped.** Every turn with the person, in any thread,
-of any machine or sequence (``emails/contacts.timeline``), so what they said in one is
-read by whoever writes to them from another.
+**The whole timeline, verbatim and uncapped.** Every turn with the person about the
+product in force, in any thread, of any machine or sequence that sells it
+(``emails/contacts.timeline``), so what they said in one is read by whoever writes to
+them from another.
 
 **Silence is part of it.** Between two of our sends with nothing from them, and after
 our last one, the history says how long it has been, so the model knows it is writing

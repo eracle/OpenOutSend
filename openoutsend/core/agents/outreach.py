@@ -62,13 +62,16 @@ class Email(BaseModel):
 
 def write_email(deal, prompt: str, *, opener: bool = False) -> Email:
     """Write the next email to ``deal``'s lead from ``prompt``, after the whole history,
-    once the facts about them are up to date with what they wrote (``emails/facts.py``).
+    once the facts about them are up to date with their profile, what we sell and what
+    they wrote (``emails/facts.py``).
 
     ``opener`` says this email opens a thread, so it must carry a subject of its own;
     the caller knows, because a deal with no thread has not been written to.
     """
     public_id = deal.lead.public_id
-    bring_up_to_date(deal.lead.email)
+    ours = deal_variables(deal)
+    bring_up_to_date(deal.lead.email, profile=deal_profile(deal),
+                     product=ours["product_docs"], target=ours["campaign_target"])
     agent = Agent(
         get_llm_model(),
         system_prompt=render_frame(deal),
@@ -88,18 +91,17 @@ def write_email(deal, prompt: str, *, opener: bool = False) -> Email:
 
 def render_frame(deal) -> str:
     """The system prompt every message to *deal*'s lead is written inside."""
-    return frame_for(deal.lead.email, deal_variables(deal))
+    return frame_for(deal.lead.email, deal_variables(deal), profile=deal_profile(deal))
+
+
+def deal_profile(deal) -> str:
+    """What is known about a deal's lead beside their messages: the raw text the pipe carried."""
+    return deal.lead.profile_text
 
 
 def deal_variables(deal) -> dict:
     """What a deal's machine adds to the frame: the install's product, campaign and
-    booking link, and the lead's profile.
-
-    The profile is the facts extracted from the raw ``profile_text`` the pipe carried
-    (``leads/summaries.py``), falling back to that text itself if the extraction has
-    not run: the same information either way, and a lead is never described to the
-    agent as unknown while the sentences are sitting in the row.
-    """
+    booking link."""
     from openoutsend.core.config import current
 
     config = current()
@@ -107,18 +109,7 @@ def deal_variables(deal) -> dict:
         "product_docs": config.product_docs or "",
         "campaign_target": config.campaign_target or "",
         "booking_link": config.booking_link or "",
-        "profile_summary": _format_profile(deal.lead),
     }
-
-
-def _format_profile(lead) -> str:
-    """The lead's facts as bullets, or the raw profile text, or an admission of nothing."""
-    from openoutsend.leads.summaries import facts_of
-
-    facts = facts_of(lead.profile_summary)
-    if facts:
-        return "\n".join(f"- {fact}" for fact in facts)
-    return lead.profile_text or "(nothing on file)"
 
 
 def asked(prompt: str) -> str:

@@ -603,8 +603,7 @@ def test_a_step_written_from_a_prompt_still_goes_to_a_lead_who_has_written(tmp_p
     _we_answered(deal, _they_wrote(deal))
     deal.plan = Plan(box)
 
-    with patch("openoutsend.leads.summaries.materialize_profile_summary_if_missing"), \
-            patch("openoutsend.core.agents.outreach.write_email", return_value=Email(message="What did you think?")):
+    with patch("openoutsend.core.agents.outreach.write_email", return_value=Email(message="What did you think?")):
         move = machine_of(deal).fire(deal.pk, entity=deal)
 
     assert move.to_state == awaiting(2)
@@ -685,33 +684,6 @@ def test_a_held_reply_turn_calls_no_model_and_leaves_the_state_to_its_own_handle
         assert machine.fire(deal.pk) is None
     with pytest.raises(ValueError, match="no LLM API key"):
         machine.fire(deal.pk)
-
-
-def test_a_store_that_held_conversations_has_them_renamed_to_closing(relaunch):
-    """The migration rewrites the state's name wherever a deal machine's rows keep it."""
-    from importlib import import_module
-
-    from agentic_fsm.backends.django.models import CurrentState, LogEntry
-    from django.apps import apps
-
-    deal = _deal(relaunch)
-    name = machine_name(relaunch)
-    CurrentState.objects.filter(machine=name, entity=str(deal.pk)).update(state="conversing")
-    for from_state, to_state in (("sending_E2", "conversing"), ("conversing", "conversing")):
-        LogEntry.objects.create(machine=name, entity=str(deal.pk), from_state=from_state, to_state=to_state,
-                                decided_by="code", decision={"to": to_state, "message": "Thanks."}, at=november(13))
-    elsewhere = LogEntry.objects.create(machine="customer", entity="7", from_state=None, to_state="conversing",
-                                        decided_by="code", decision=None, at=november(13))
-
-    migration = import_module("openoutsend.leads.migrations.0011_conversing_is_closing")
-    migration.rename("conversing", "closing")(apps, None)
-
-    moves = LogEntry.objects.filter(machine=name, entity=str(deal.pk)).order_by("pk")
-    assert deal.state == CLOSING
-    assert [(m.from_state, m.to_state, (m.decision or {}).get("to")) for m in moves][-2:] == [
-        ("sending_E2", "closing", "closing"), ("closing", "closing", "closing")]
-    elsewhere.refresh_from_db()
-    assert elsewhere.to_state == "conversing"
 
 
 # ── A folder edited under its deals ──

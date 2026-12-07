@@ -6,19 +6,18 @@ There is **no Voyager profile dict**: the browser/scraping channel was removed. 
 
 ## What the frame receives
 
-**From the library, for anybody it writes to**, read off the store by their address (`library_variables`):
+**From the library, for anybody it writes to**, read off the store by their address and the product in force (`library_variables`):
 
 - **Seller identity**: `self_name`, the operator's name (`core/operator.py:seller_full_name()`), used to keep the LLM from misattributing greetings in a reply.
-- **`conversation_facts`**: the fact sheet their own messages taught (`emails/facts.py`), brought up to date before the call.
+- **`facts`**: what we know about them, from their profile and their own messages (`emails/facts.py`), brought up to date before the call. While there are none, the frame shows **`profile`** in their place: the text the machine knows about the person (`MailMachine(profile=)`), which the facts are extracted from. A deal's is the lead's stored `profile_text` (headline, company description, title, seniority, industry, location).
 - **`today`**, the date the email is written.
 - **`days_since_our_last_email`** and **`unanswered_in_a_row`**: how long ago we last wrote, and how many of our emails in a row they have not answered. Left out for someone we never wrote to.
 
 **From the machine, for its entity** (`MailMachine(variables=)`, a function of the entity called at each render and never stored). A deal's are `core/agents/outreach.deal_variables`:
 
 - **Campaign context**: `product_docs`, `campaign_target` and `booking_link`, from the install's config (`OUTSEND_PRODUCT_DOCS`, `OUTSEND_CAMPAIGN_TARGET`, `OUTSEND_BOOKING_LINK`).
-- **Lead facts**: `profile_summary`, the fact list extracted once from the lead's **stored `profile_text`** (headline, company description, title, seniority, industry, location), or that text itself if the extraction has not run.
 
-A section whose variable is empty is left out, so a machine that declares none gets a frame without a product or a profile. A machine with a block of its own to add passes a template that extends the frame and fills `{% block machine %}`, which sits under the facts (`MailMachine(frame=)`):
+The product, target and booking link sections are left out when empty, so a machine that declares none gets a frame without them. A machine with a block of its own to add passes a template that extends the frame and fills `{% block machine %}`, which sits under the facts (`MailMachine(frame=)`):
 
 ```jinja
 {% extends "frame.j2" %}

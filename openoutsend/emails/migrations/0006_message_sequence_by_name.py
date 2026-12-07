@@ -1,15 +1,5 @@
-"""A message's sequence by its folder's name, as its deal now records it."""
-
-from pathlib import PurePath
-
+"""Changes nothing: kept for its place in the migration graph."""
 from django.db import migrations
-
-
-def by_name(apps, schema_editor):
-    Message = apps.get_model("outsend_emails", "Message")
-    for message in Message.objects.filter(sequence__startswith="/"):
-        message.sequence = PurePath(message.sequence).name
-        message.save(update_fields=["sequence"])
 
 
 class Migration(migrations.Migration):
@@ -18,6 +8,4 @@ class Migration(migrations.Migration):
         ("outsend_emails", "0005_resend_transport"),
     ]
 
-    operations = [
-        migrations.RunPython(by_name, migrations.RunPython.noop),
-    ]
+    operations = []

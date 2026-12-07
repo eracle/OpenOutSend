@@ -5,14 +5,17 @@ step of a sequence, a turn of a conversation, a follow-up, in any machine. It is
 template, rendered fresh for each call from two sets of variables:
 
 - **What the library knows about anybody it writes to**, read off the store by their
-  address: who is writing, today's date, the facts their own messages taught
-  (``emails/facts.py``), how many days ago we last wrote and how many of our emails in a
-  row went unanswered (``emails/contacts.timeline``).
-- **What the machine knows about its entity** (``MailMachine(variables=)``): a function
+  address: who is writing, today's date, the facts about them (``emails/facts.py``), how
+  many days ago we last wrote and how many of our emails in a row went unanswered
+  (``emails/contacts.timeline``).
+- **What the machine adds for its entity** (``MailMachine(variables=)``): a function
   of the entity, called at each render and never stored. A deal's are the install's
-  product, campaign and booking link and the lead's profile
-  (``core/agents/outreach.deal_variables``). They are not facts about the person and
-  never enter the fact sheet.
+  product, campaign and booking link (``core/agents/outreach.deal_variables``). They are
+  not facts about the person and never enter the list.
+
+What the machine knows about the person (``MailMachine(profile=)``) is what their facts
+are extracted from. The frame shows its text as it is while there are no facts: a session
+writing in the model's place makes no extraction call.
 
 A machine with a block of its own to add declares a template that extends the frame
 (``MailMachine(frame=)``) and fills ``{% block machine %}``.
@@ -44,16 +47,18 @@ def render(template_name: str, **context) -> str:
     return _ENV.get_template(template_name).render(**context)
 
 
-def frame_for(address: str, variables: dict | None = None, *, template: str | None = None,
-              now: datetime | None = None) -> str:
+def frame_for(address: str, variables: dict | None = None, *, profile: str = "",
+              template: str | None = None, now: datetime | None = None) -> str:
     """The system prompt a message to the person at *address* is written inside.
 
-    *variables* are the machine's own, laid over the library's. *template* is the source
-    of a template that extends ``frame.j2``; left out, the frame itself is rendered.
+    *variables* are the machine's own, laid over the library's. *profile* is shown while
+    there are no facts about them. *template* is the source of a template that extends
+    ``frame.j2``; left out, the frame itself is rendered.
     """
     from django.utils import timezone
 
-    context = {**library_variables(address, now or timezone.now()), **(variables or {})}
+    context = {**library_variables(address, now or timezone.now()), "profile": profile.strip(),
+               **(variables or {})}
     chosen = _ENV.from_string(template) if template else _ENV.get_template(FRAME)
     return chosen.render(**context).strip()
 
@@ -67,7 +72,7 @@ def library_variables(address: str, now: datetime) -> dict:
     return {
         "self_name": _writer(),
         "today": now.strftime("%Y-%m-%d"),
-        "conversation_facts": facts_about(address),
+        "facts": facts_about(address),
         "days_since_our_last_email": days,
         "unanswered_in_a_row": unanswered,
     }

@@ -137,13 +137,17 @@ returns when the conversations are open, whether that takes four minutes or span
 firing a bare `outsend send` remains the other way to run it, and the two do not conflict — the pass is
 the same either way, and nothing here is state a lost process would strand.
 
-**Every email is written from the whole history with that person.** Each address the store exchanges
-mail with is a contact, and its timeline is every email to or from it, on any box, in any thread, of
-any sequence or machine: what someone said to one is read by whoever writes to them from another.
-Each contact also has a fact sheet, short statements about them that their own messages taught
-("team of 40", "budget lands next quarter"). Before the model writes to someone who has written
-since the sheet was last read, two calls bring it up to date: one extracts the facts in the new
-messages, one reconciles them against the sheet, so a contradiction leaves only the newer fact.
+**Every email is written from the whole history with that person.** Each person the store exchanges
+mail with about a product is a contact, and its timeline is every email to or from them about it, on
+any box, in any thread, of any sequence or machine: what someone said to one is read by whoever writes
+to them from another. An install that sells one thing has one product and names none. One that writes
+for several gives each its `OUTSEND_PRODUCT_KEY`, and two products writing to the same address share no
+email, no fact and no answer owed, only the suppression list: a stop said to one holds for all.
+Each contact also has a list of facts, short statements about them taken from their profile and
+their own messages ("team of 40", "budget lands next quarter"). Before the model writes to someone,
+the first email included, the list is brought up to date if their profile, what you sell, who you
+sell it to or what they wrote has changed since it was last read: one call extracts the facts, and a
+second reconciles them with any already there, so a contradiction leaves only the newer fact.
 The model is handed the history as the
 conversation itself (Pydantic AI's `message_history`): every email sent as its own turn, every reply
 and how long each silence lasted as theirs, verbatim, and then the prompt for the email at hand. The
@@ -321,8 +325,8 @@ came across with the transport now assert against this side's own models.
 
 | Path | What it is |
 | --- | --- |
-| `openoutsend/leads/` | app `outsend_leads` — what comes through the pipe: the models, ingest, suppression, the facts extraction |
-| `openoutsend/emails/` | app `outsend_emails` — the transport: SMTP, IMAP sync, the mail pass, threads, delivery policy, warmth |
+| `openoutsend/leads/` | app `outsend_leads` — what comes through the pipe: the models, ingest, suppression |
+| `openoutsend/emails/` | app `outsend_emails` — the transport: SMTP, IMAP sync, the mail pass, threads, delivery policy, warmth; and the contacts, with the facts about each |
 | `openoutsend/core/` | app `outsend_core` — the outreach agent, its templates, the sending window, and the stored site configuration |
 | `openoutsend/docs/` | how the agent and its templating work |
 | `openoutsend/sequences/` | the built-in cold sequence, one prompt file per step |
@@ -386,6 +390,7 @@ are not fields: a box is connected once and kept in the store, the operator is a
 | `OUTSEND_OPERATOR_TIMEZONE` | an IANA zone (`Atlantic/Canary`) that overrides the country's first zone; a name the tz database doesn't know stops the run |
 | `OUTSEND_AI_MODEL` | a pydantic-ai `provider:model` id, e.g. `anthropic:claude-haiku-5-5` |
 | `OUTSEND_LLM_API_KEY` / `OUTSEND_LLM_API_BASE` | credentials for it; pinged once per run before any mail moves |
+| `OUTSEND_PRODUCT_KEY` | which product this run writes about, `default` when unset; contacts are kept per product, so it never changes once mail has gone out, while the description may |
 | `OUTSEND_PRODUCT_DOCS` / `OUTSEND_CAMPAIGN_TARGET` / `OUTSEND_BOOKING_LINK` | what a message is written from; the first two are required |
 | `OUTSEND_OPERATOR_NAME` / `OUTSEND_OPERATOR_EMAIL` | who signs the mail, and the address every send is blind-copied to (blank for none) |
 | `OUTSEND_MAILBOX_ADDRESS` / `OUTSEND_MAILBOX_PASSWORD` | the box to send from, and its **app password** — a Google box rejects the login password |

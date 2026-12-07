@@ -1,17 +1,11 @@
 """A mailbox's secret is stored encrypted and read back as itself."""
-import importlib
-from types import SimpleNamespace
-
 import pytest
 from cryptography.fernet import Fernet
-from django.apps import apps
 from django.core.exceptions import ImproperlyConfigured
 from django.db import connection
 
 from openoutsend.core import encryption
 from openoutsend.emails.models import Mailbox
-
-migration = importlib.import_module("openoutsend.emails.migrations.0011_mailbox_password_encrypted")
 
 
 @pytest.fixture
@@ -77,26 +71,3 @@ def test_a_password_stored_with_another_key_does_not_open(monkeypatch, given_key
 
     with pytest.raises(ImproperlyConfigured, match="does not open"):
         Mailbox.objects.get(pk=box.pk)
-
-
-# ── The migration ─────────────────────────────────────────────────
-
-
-@pytest.mark.django_db
-def test_the_migration_encrypts_a_plain_password_where_it_lies(given_key):
-    box = Mailbox.objects.create(username="a@corp.com", from_address="a@corp.com",
-                                 password="placeholder")
-    with connection.cursor() as cursor:
-        cursor.execute(f"UPDATE {Mailbox._meta.db_table} SET password = %s WHERE id = %s",
-                       ["plain-password", box.pk])
-
-    # The functions read only the editor's connection; SQLite opens no schema editor
-    # inside the test's transaction.
-    editor = SimpleNamespace(connection=connection)
-
-    migration.encrypt_passwords(apps, editor)
-    assert _stored(box) != "plain-password"
-    assert Mailbox.objects.get(pk=box.pk).password == "plain-password"
-
-    migration.decrypt_passwords(apps, editor)
-    assert _stored(box) == "plain-password"

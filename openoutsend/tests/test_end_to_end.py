@@ -60,7 +60,6 @@ def _stubbed(write):
     """Every stub a pass needs, with *write* standing in for the step's model."""
     with patch("openoutsend.emails.mail_pass.run_mail_pass", return_value=(0, 0, 0)), \
             patch("openoutsend.core.sending_window.within_sending_window", return_value=True), \
-            patch("openoutsend.leads.summaries.materialize_profile_summary_if_missing"), \
             patch("openoutsend.core.agents.outreach.write_email", side_effect=write) as model, \
             patch("openoutsend.emails.sender._deliver"):
         yield model

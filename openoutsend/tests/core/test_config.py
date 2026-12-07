@@ -88,6 +88,11 @@ class TestBuiltInCode:
         with pytest.raises(OutsendError, match="daily_cap"):
             SiteConfig(daily_cap=-1)
 
+    def test_an_empty_product_key_is_refused(self):
+        """It would otherwise file one seller's contacts under a product with no name."""
+        with pytest.raises(OutsendError, match="product_key"):
+            SiteConfig(product_key=" ")
+
     def test_a_dict_of_fields_is_a_config(self):
         assert SiteConfig.of({"transport": "Resend", "daily_cap": 3}) == SiteConfig(
             transport="resend", daily_cap=3)

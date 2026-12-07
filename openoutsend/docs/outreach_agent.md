@@ -37,7 +37,7 @@ awaiting_E<k>  ── the step's day comes ──▶  sending_E<k>  ── a box
 
 `send_pass.py` runs out the waits, takes a turn for every deal with a message waiting, then sends the due steps as one queue, longest due first (`planner.sends_due`). An answer is exempt from the daily cap, the spacing and the sending window. Every step shares one budget, except that a Resend box's daily cap is spent per sequence. The turns are taken in that one part of the pass (`leads/conversing.replies_held` holds them everywhere else), so moving the waits and sending the steps never calls the model for a reply.
 
-**A reply holds the steps until it is answered.** Nobody with a message of theirs unanswered, in any sequence or machine, is sent a step (`emails/contacts.owed_an_answer`). Once answered, the deal goes on: an answer is a move, so the next step falls due its days after it. A step sent as written (`.email.j2`) is skipped for a lead who has written in the deal's thread, and a step written from a prompt still goes. The opt-out in the footer's own word (`stop`) is honoured by code when the mail pass reads it (`emails/project.py`); any other wording is the turn's `stop`.
+**A reply holds the steps until it is answered.** Nobody with a message of theirs about the product unanswered, in any sequence or machine, is sent a step (`emails/contacts.owed_an_answer`). Once answered, the deal goes on: an answer is a move, so the next step falls due its days after it. A step sent as written (`.email.j2`) is skipped for a lead who has written in the deal's thread, and a step written from a prompt still goes. The opt-out in the footer's own word (`stop`) is honoured by code when the mail pass reads it (`emails/project.py`); any other wording is the turn's `stop`.
 
 ## The prompts
 
@@ -48,7 +48,7 @@ awaiting_E<k>  ── the step's day comes ──▶  sending_E<k>  ── a box
 
 ## The history
 
-The model is handed the history as the conversation itself: Pydantic AI's `message_history` (`core/agents/history.py`), each email we sent one of its own turns and each email they sent one of theirs, oldest first and verbatim, with no cap. A step and a reply's turn alike are written after every turn with the lead, in every thread of every sequence and machine (`emails/contacts.timeline`). The prompt for the email at hand comes after it:
+The model is handed the history as the conversation itself: Pydantic AI's `message_history` (`core/agents/history.py`), each email we sent one of its own turns and each email they sent one of theirs, oldest first and verbatim, with no cap. A step and a reply's turn alike are written after every turn with the lead about the product in force (`OUTSEND_PRODUCT_KEY`), in every thread of every sequence and machine that sells it (`emails/contacts.timeline`). The prompt for the email at hand comes after it:
 
 ```
 user        Every email with them so far, oldest first.
@@ -79,6 +79,14 @@ A session can take a turn in the model's place, with no model key: `outsend send
 
 ## What the model knows about the lead
 
-`leads/summaries.py:materialize_profile_summary_if_missing(lead)` extracts a fact list from the lead's stored `profile_text` once, before the first prompt step. The frame shows those facts, or the raw text if the extraction has not run. Under them it shows what the lead's own messages taught: the fact sheet kept per contact and brought up to date before each call (`emails/facts.py`). The history holds the conversation itself, whole.
+One list of facts per contact, which is one person and one product (`Contact.facts`), brought up to date before every email the model writes, the first one included (`emails/facts.py:bring_up_to_date`). It is read from the machine's profile of the person (`MailMachine(profile=)`; a deal's is the lead's stored `profile_text`) and from their own messages. The product and the campaign target guide which facts matter and are never facts themselves.
+
+| What changed since the list was last read | What is read |
+|---|---|
+| The product, the target or the profile, or the list was never made | The profile and every message of theirs |
+| Only a new message of theirs | The new messages, with the earlier turns as context |
+| Nothing | No call is made |
+
+What is extracted is reconciled into the list, so a newer fact replaces the one it contradicts and the rest stay. A failed call sends nothing and stores nothing, and the next run tries again. A step sent as written makes no call. The frame shows the facts, or the profile's own text while there are none, which is what a session writing in the model's place may read. The history holds the conversation itself, whole.
 
 See [Template Variables](./template-variables.md).

@@ -49,42 +49,41 @@ TURN_KINDS = (Kind.HUMAN_REPLY, Kind.OUTBOUND)
 
 
 class Contact(models.Model):
-    """One person this store exchanges mail with, keyed by their address.
+    """One possible buyer of one product: a person this store exchanges mail with about
+    it, keyed by the product and their address.
 
-    The unit of a conversation. Every email to or from the address, on any box, in any
-    thread, of any machine, points here, and read oldest first they are the person's
-    timeline (``emails/contacts.py``): what every agent that writes to them reads.
-    Threads stay what a mail client needs to place a message; they no longer decide
-    what an agent sees.
+    The unit of a conversation. Every email to or from the address about the product, on
+    any box, in any thread, of any machine, points here, and read oldest first they are
+    the person's timeline (``emails/contacts.py``): what every agent that writes to them
+    about it reads. Someone two products write to is two contacts, which share nothing
+    but the suppression list. Threads stay what a mail client needs to place a message;
+    they do not decide what an agent sees.
     """
 
+    # The key of what is being sold to them (``SiteConfig.product_key``). What the product
+    # is stays with whoever sells it, and is handed in with each run's config.
+    product = models.CharField(max_length=100)
     # Bare and lowercased (``contacts.normalize``).
-    address = models.CharField(max_length=320, unique=True)
+    address = models.CharField(max_length=320)
+    # What we know about them, from their profile and their own messages: a list of
+    # ``{"text", "learned_at"}``, oldest first, never something we said, asked or
+    # offered. Reconciled whenever what it is read from changes (``emails/facts.py``),
+    # which may reword a fact or delete it.
+    facts = models.JSONField(default=list, blank=True)
+    # A digest of the product, target and profile ``facts`` was last read from. Blank =
+    # never made, which an empty list does not say: a thin profile gives no facts.
+    facts_read_from = models.CharField(max_length=64, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["product", "address"], name="uniq_product_address"),
+        ]
+        # Received mail is placed by its sender, whatever the product (``threads.py``).
+        indexes = [models.Index(fields=["address"], name="outsend_contact_address")]
 
     def __str__(self):
         return self.address
-
-
-class Fact(models.Model):
-    """One thing a contact's own messages taught about them: "team of 40", "budget
-    lands next quarter".
-
-    A property of the person, never something we said, asked or offered: the timeline
-    holds that. The rows of one contact are their fact sheet, reconciled each time
-    they write (``emails/facts.py``), which may reword a row or delete it.
-    """
-
-    contact = models.ForeignKey(Contact, on_delete=models.CASCADE, related_name="facts")
-    text = models.CharField(max_length=500)
-    # When the message that taught it, or last reworded it, was sent.
-    learned_at = models.DateTimeField()
-
-    class Meta:
-        indexes = [models.Index(fields=["contact", "learned_at"])]
-
-    def __str__(self):
-        return self.text
 
 
 class Thread(models.Model):
@@ -215,8 +214,8 @@ class Message(models.Model):
     # acted on what it means (``emails/project.py``). This is the state that did not
     # exist, and whose absence let loss read as silence.
     processed_at = models.DateTimeField(null=True, blank=True)
-    # A turn of theirs only: when its contact's fact sheet was brought up to date
-    # with it (``emails/facts.py``). NULL = the sheet has not read it yet.
+    # A turn of theirs only: when its contact's facts were brought up to date with it
+    # (``emails/facts.py``). NULL = not read into them yet.
     facts_read_at = models.DateTimeField(null=True, blank=True)
     owner = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,

@@ -43,10 +43,14 @@ REQUIRED_LLM_FIELDS = ("ai_model", "llm_api_key")
 
 # What a message is written from.
 MESSAGE_ENV = {
+    "product_key": "OUTSEND_PRODUCT_KEY",
     "product_docs": "OUTSEND_PRODUCT_DOCS",
     "campaign_target": "OUTSEND_CAMPAIGN_TARGET",
     "booking_link": "OUTSEND_BOOKING_LINK",
 }
+
+# The product of an install that names none.
+DEFAULT_PRODUCT_KEY = "default"
 
 # `booking_link` is not among them: the prompt renders its whole block only when there
 # is one, and an install that never offers a call is a normal install.
@@ -87,6 +91,10 @@ class SiteConfig:
     # Only consulted for the openai_compatible provider (OpenRouter / Together / Ollama / vLLM).
     llm_api_base: str = ""
 
+    # Which product this run writes about. Contacts are kept per product
+    # (`emails/contacts.py`), so it never changes once mail has gone out, while the
+    # description below may be edited. An install that sells one thing needs none.
+    product_key: str = DEFAULT_PRODUCT_KEY
     # What this install sells, and to whom — the two things the outreach agent cannot
     # write a message without.
     product_docs: str = ""
@@ -132,6 +140,10 @@ class SiteConfig:
                                f"not {self.reply_to!r}")
         if self.daily_cap < 0:
             raise OutsendError(f"daily_cap ({ENV['daily_cap']}) must not be negative")
+        product_key = self.product_key.strip()
+        if not product_key:
+            raise OutsendError(f"product_key ({ENV['product_key']}) must not be empty")
+        object.__setattr__(self, "product_key", product_key)
         object.__setattr__(self, "transport", transport)
         object.__setattr__(self, "reply_to", reply_to)
 

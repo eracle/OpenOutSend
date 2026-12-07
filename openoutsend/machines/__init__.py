@@ -38,8 +38,9 @@ the message for a person, or ends them in a state the machine allows. A follow-u
 ours, sent in silence by a `Recheck`. A step is a sequence's email (`leads/`).
 
 **No state is a conversation.** What ties the emails to one person together is their
-contact: its timeline and its facts (`emails/contacts.py`, `emails/facts.py`), which
-every model call reads, whichever machine makes it.
+contact, one per product: its timeline and its facts (`emails/contacts.py`,
+`emails/facts.py`), which every model call about that product reads, whichever machine
+makes it.
 
 **Nobody owed an answer gets anything else.** A `Recheck` says "not now" for them, and
 the machine refuses the send (`MailMachine._sendable_address`).

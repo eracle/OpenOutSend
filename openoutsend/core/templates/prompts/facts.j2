@@ -1,0 +1,24 @@
+{% if product %}
+## What we sell (about us, extract nothing from it)
+{{ product }}
+
+{% endif %}
+{% if target %}
+## Who we sell to (about us, extract nothing from it)
+{{ target }}
+
+{% endif %}
+{% if profile %}
+## The lead's profile
+{{ profile }}
+
+{% endif %}
+{% if earlier %}
+## Earlier in the conversation (context only, extract nothing from it)
+{{ earlier }}
+
+{% endif %}
+{% if new %}
+## New messages (extract facts from the [Lead] messages here)
+{{ new }}
+{% endif %}

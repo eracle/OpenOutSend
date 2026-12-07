@@ -14,17 +14,12 @@ You are {{ self_name or "one person" }}, writing to one person by email, as your
 ## Booking Link
 {{ booking_link }}
 {% endif %}
-{% if profile_summary %}
 
 ## What We Know About Them
-{{ profile_summary }}
-{% endif %}
-
-## What They Have Told Us
-{% for fact in conversation_facts %}
+{% for fact in facts %}
 - {{ fact }}
 {% else %}
-(nothing yet)
+{{ profile or "(nothing yet)" }}
 {% endfor %}
 {% block machine %}{% endblock %}
 

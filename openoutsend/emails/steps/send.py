@@ -93,7 +93,6 @@ def _written(deal, step, plan: Plan, prompt_line, opens: bool) -> tuple[str, str
     is ``""`` for an email step, which was written from none.
     """
     from openoutsend.core.agents.outreach import write_email
-    from openoutsend.leads.summaries import materialize_profile_summary_if_missing
 
     if plan.body:
         return plan.subject, plan.body, plan.prompt
@@ -101,7 +100,6 @@ def _written(deal, step, plan: Plan, prompt_line, opens: bool) -> tuple[str, str
         fields = step_fields(deal, None)
         subject, message = step.opening(**fields) if opens else step.written(**fields)
         return subject, message, ""
-    materialize_profile_summary_if_missing(deal.lead)
     prompt = step.render(**step_fields(deal, prompt_line))
     email = write_email(deal, prompt, opener=opens)
     return email.subject or "", email.message, prompt

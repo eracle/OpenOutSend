@@ -207,7 +207,6 @@ def test_the_step_sends_the_link_its_line_was_piped_with(operator):
                        fields={"unsubscribe_url": UNSUBSCRIBE})
     email = Email(subject="Hi", message="Body")
     with patch("openoutsend.core.agents.outreach.write_email", return_value=email), \
-            patch("openoutsend.leads.summaries.materialize_profile_summary_if_missing"), \
             patch.object(resend, "send", return_value="em_1") as post:
         assert send_step(deal, cold().first, Plan(box))
     assert post.call_args.args[1]["headers"]["List-Unsubscribe"] == f"<{UNSUBSCRIBE}>"

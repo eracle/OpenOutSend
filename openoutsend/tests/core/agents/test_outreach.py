@@ -21,11 +21,14 @@ pytestmark = pytest.mark.django_db
 
 @pytest.fixture
 def deal(site_config):
-    """A deal whose lead has facts on file."""
-    lead = LeadFactory(email="lead@acme.com", first_name="Anna", profile_summary={"facts": [
-        "Senior engineer at Acme Corp.",
-        "Based in Berlin, Germany.",
-    ]})
+    """A deal whose lead's facts are up to date."""
+    from openoutsend.emails import facts
+    from openoutsend.tests.conftest import CAMPAIGN_TARGET, PRODUCT_DOCS
+
+    lead = LeadFactory(email="lead@acme.com", first_name="Anna")
+    with patch.object(facts, "extract_facts", return_value=[
+            "Senior engineer at Acme Corp.", "Based in Berlin, Germany."]):
+        facts.bring_up_to_date(lead.email, profile=lead.profile_text, product=PRODUCT_DOCS, target=CAMPAIGN_TARGET)
     return DealFactory(lead=lead)
 
 
@@ -41,7 +44,9 @@ class TestTheFrame:
 
         assert PRODUCT_DOCS in frame
         assert CAMPAIGN_TARGET in frame
-        assert "Senior engineer at Acme Corp." in frame
+        assert ("## What We Know About Them\n- Senior engineer at Acme Corp.\n- Based in Berlin, Germany.\n\n"
+                "## Where the Conversation Stands") in frame
+        assert deal.lead.profile_text not in frame
         assert f"Today is {timezone.now():%Y-%m-%d}" in frame
 
     def test_it_carries_the_rules_every_message_shares_and_no_step_rules(self, deal):
@@ -74,18 +79,6 @@ class TestTheFrame:
         assert "Carry one genuine thing from your past with this person" in frame
         assert "rather than fake familiarity" in frame
 
-    def test_it_shows_what_their_own_messages_taught(self, deal):
-        from openoutsend.core.agents.outreach import render_frame
-        from openoutsend.emails.models import Fact
-
-        assert "## What They Have Told Us\n(nothing yet)" in render_frame(deal)
-
-        box = maillog.mailbox()
-        told = maillog.inbound(box, sender=deal.lead.email, body="We are forty people.")
-        Fact.objects.create(contact=told.contact, text="Their team is 40 people.", learned_at=timezone.now())
-
-        assert "## What They Have Told Us\n- Their team is 40 people." in render_frame(deal)
-
     def test_it_says_how_long_ago_we_wrote_and_how_many_went_unanswered(self, deal):
         from openoutsend.core.agents.outreach import render_frame
 
@@ -103,17 +96,17 @@ class TestTheFrame:
                 "You have sent 2 email(s) in a row without a reply.") in render_frame(deal)
 
     def test_a_section_with_nothing_to_say_is_left_out(self, operator):
-        """A machine that declares no product or profile (not a deal's) gets a frame without them."""
+        """A machine that declares no product (not a deal's) gets a frame without one."""
         from openoutsend.core.agents.prompt import frame_for
 
         frame = frame_for("someone@example.com")
 
-        assert "## Our Product/Service" not in frame and "## What We Know About Them" not in frame
+        assert "## Our Product/Service" not in frame and "## Campaign Target" not in frame
         assert "how they handle the problem we work on today" in frame
         assert "propose a couple of concrete times" in frame
 
-    def test_an_unextracted_lead_falls_back_to_the_raw_profile_text(self, site_config):
-        """The facts are a cache over ``profile_text``; until it is built, the text itself goes in."""
+    def test_a_lead_with_no_facts_yet_falls_back_to_the_raw_profile_text(self, site_config):
+        """What a session reads in the model's place, which makes no extraction call."""
         from openoutsend.core.agents.outreach import render_frame
 
         deal = DealFactory(lead=LeadFactory(profile_text="cto at acme, milan, 50 employees"))
@@ -125,7 +118,7 @@ class TestTheFrame:
 
         deal = DealFactory(lead=LeadFactory(profile_text=""))
 
-        assert "(nothing on file)" in render_frame(deal)
+        assert "## What We Know About Them\n(nothing yet)" in render_frame(deal)
 
 
 # ── The conversation ──────────────────────────────────────────────
@@ -173,28 +166,28 @@ class TestTheConversation:
         assert text.index("Hello Anna.") < text.index("Hi, who is this?") < text.index("Answer them.")
         assert "price" not in text
 
-
-def write_email_to(deal, prompt):
-    from openoutsend.core.agents.outreach import write_email
-
-    return write_email(deal, prompt)
-
-
-    def test_the_facts_are_brought_up_to_date_before_the_email_is_written(self, deal):
+    def test_a_first_email_is_written_from_facts_extracted_just_before_it(self, site_config):
+        """The lead's profile, what we sell and to whom go in; the frame carries what comes out."""
         from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-        happened = []
+        from openoutsend.tests.conftest import CAMPAIGN_TARGET, PRODUCT_DOCS
+
+        deal = DealFactory(lead=LeadFactory(email="new@acme.com", profile_text="cto at acme"))
+        frames = []
 
         def model(messages, info: AgentInfo):
-            happened.append("written")
+            frames.append(messages[0].parts[0].content)
             return _email_call(info)
 
         with _the_model(FunctionModel(model)), patch(
-                "openoutsend.core.agents.outreach.bring_up_to_date",
-                side_effect=lambda address: happened.append(f"facts about {address}")):
-            write_email_to(deal, "Answer them.")
+                "openoutsend.emails.facts.extract_facts", return_value=["Runs tech at Acme."]) as extract:
+            write_email_to(deal, "Say hello.")
+            write_email_to(deal, "Say hello again.")
 
-        assert happened == [f"facts about {deal.lead.email}", "written"]
+        extract.assert_called_once()
+        assert all(part in extract.call_args.args[0] for part in ("cto at acme", PRODUCT_DOCS, CAMPAIGN_TARGET))
+        assert all("## What We Know About Them\n- Runs tech at Acme." in frame for frame in frames)
+        assert len(frames) == 2
 
     def test_no_email_is_written_when_the_facts_cannot_be_read(self, deal):
         from pydantic_ai.models.function import FunctionModel
@@ -206,6 +199,12 @@ def write_email_to(deal, prompt):
                 "openoutsend.core.agents.outreach.bring_up_to_date", side_effect=RuntimeError("model down")):
             with pytest.raises(RuntimeError, match="model down"):
                 write_email_to(deal, "Answer them.")
+
+
+def write_email_to(deal, prompt):
+    from openoutsend.core.agents.outreach import write_email
+
+    return write_email(deal, prompt)
 
 
 def _email_call(info):

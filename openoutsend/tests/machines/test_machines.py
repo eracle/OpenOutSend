@@ -279,7 +279,8 @@ def test_the_model_is_handed_the_thread_as_its_message_history_and_never_an_old_
         seen.extend(messages)
         return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"to": "asked", "message": "Thanks."})])
 
-    with patch("openoutsend.core.llm.get_llm_model", return_value=FunctionModel(model)):
+    with patch("openoutsend.core.llm.get_llm_model", return_value=FunctionModel(model)), \
+            patch("openoutsend.emails.facts.bring_up_to_date"):
         requests.progress(1)
 
     ours = [message for message in seen if isinstance(message, ModelResponse)]
@@ -312,11 +313,10 @@ def instructions_given_to_the_model(machine) -> str:
 def test_the_model_writes_inside_the_frame_then_reads_its_move(requests):
     """Any machine's turn gets the library's frame, the facts about them in it, ahead of
     what the turn may decide."""
-    from openoutsend.emails.models import Fact
-
     thread = asked(requests)
-    told = they_wrote(thread)
-    Fact.objects.create(contact=told.contact, text="They sell in Italy.", learned_at=timezone.now())
+    contact = they_wrote(thread).contact
+    contact.facts = [{"text": "They sell in Italy.", "learned_at": timezone.now().isoformat()}]
+    contact.save()
 
     instructions = instructions_given_to_the_model(requests)
 
@@ -329,9 +329,9 @@ def test_the_model_writes_inside_the_frame_then_reads_its_move(requests):
 
 def test_a_machine_adds_its_own_variables_and_block_to_the_frame(table):
     """Read from the entity at each render, never stored: they are not facts about the person."""
-    from openoutsend.emails.models import Fact
+    from openoutsend.emails.facts import facts_about
 
-    own = ('{% extends "frame.j2" %}\n'
+    own =('{% extends "frame.j2" %}\n'
            "{% block machine %}\n"
            "\n"
            "## Their Request\n"
@@ -345,7 +345,7 @@ def test_a_machine_adds_its_own_variables_and_block_to_the_frame(table):
     assert "## Their Request\nThey asked about Italy.\n\n## Where the Conversation Stands" in requests.brief(1).prompt
     table["1"].country = "Spain"
     assert "They asked about Spain." in instructions_given_to_the_model(requests)
-    assert not Fact.objects.exists()
+    assert facts_about(ASKER) == []
 
 
 def test_the_model_reads_the_whole_thread_and_the_conversations_prompt(requests):
@@ -355,7 +355,7 @@ def test_the_model_reads_the_whole_thread_and_the_conversations_prompt(requests)
     brief = requests.brief(1)
 
     assert brief.prompt.startswith("You are ")
-    assert "## What They Have Told Us" in brief.prompt
+    assert "## What We Know About Them\n(nothing yet)" in brief.prompt
     assert "Which country do you sell in?" in brief.prompt
     assert "THEY WROTE:\n[" in brief.prompt and "]\nItaly, mostly." in brief.prompt
     assert brief.prompt.endswith(HOW_TO_ANSWER)
@@ -363,9 +363,12 @@ def test_the_model_reads_the_whole_thread_and_the_conversations_prompt(requests)
     assert [value for value, _ in brief.choices] == ["asked", "accepted", "dropped"]
 
 
-def test_the_facts_about_them_are_brought_up_to_date_before_the_model_answers(requests):
-    thread = asked(requests)
-    they_wrote(thread)
+def test_the_facts_about_them_are_brought_up_to_date_before_the_model_answers(table):
+    """From the machine's profile, guided by the product and target its frame shows."""
+    requests = mail_machine(Request, REQUEST_EDGES, table, name="request", reply=answering(),
+                            profile=lambda request: "sells wine",
+                            variables=lambda request: {"product_docs": "leads", "campaign_target": "cellars"})
+    they_wrote(asked(requests))
     happened = []
 
     def model(messages, info):
@@ -378,20 +381,23 @@ def test_the_facts_about_them_are_brought_up_to_date_before_the_model_answers(re
 
     with patch("openoutsend.core.llm.get_llm_model", return_value=FunctionModel(model)), patch(
             "openoutsend.emails.facts.bring_up_to_date",
-            side_effect=lambda address: happened.append(f"facts about {address}")):
+            side_effect=lambda address, **inputs: happened.append((address, inputs))):
         requests.progress(1)
 
-    assert happened == [f"facts about {ASKER}", "answered"]
+    assert happened == [
+        (ASKER, {"profile": "sells wine", "product": "leads", "target": "cellars"}), "answered"]
 
 
-def test_a_session_reading_a_brief_calls_no_model_for_the_facts(requests):
-    thread = asked(requests)
-    they_wrote(thread)
+def test_a_session_reading_a_brief_calls_no_model_and_reads_the_profile_itself(table):
+    requests = mail_machine(Request, REQUEST_EDGES, table, name="request", reply=answering(),
+                            profile=lambda request: "sells wine")
+    they_wrote(asked(requests))
 
     with patch("openoutsend.emails.facts.bring_up_to_date") as facts:
-        requests.brief(1)
+        brief = requests.brief(1)
 
     facts.assert_not_called()
+    assert "## What We Know About Them\nsells wine" in brief.prompt
 
 
 def test_a_turn_reads_what_passed_with_them_in_another_machines_thread(requests, box):
