@@ -55,7 +55,7 @@ class Email(BaseModel):
         min_length=1,
         description=(
             "A short message, as you would write it on LinkedIn to someone you are getting "
-            "to know: 1-3 sentences, casual, warm. No greeting or sign-off, no signature. "
+            "to know: 1-3 sentences, plain and warm. No signature. "
             "It is sent as the email's body."
         ),
     )

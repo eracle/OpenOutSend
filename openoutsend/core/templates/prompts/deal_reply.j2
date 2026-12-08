@@ -1,20 +1,14 @@
 {# How a deal is answered when its sequence has no reply file of its own (core/sequences.py). It
    says only when a deal ends and why: how to hold the conversation is the frame's. -#}
-This lead has replied. You are here because their newest message has not been answered yet, so there is always something to respond to.
+They wrote back. Answer them, and keep the conversation open while it still teaches you something.
 
-## Ending the conversation
+End it only when they have clearly ended it, and say why with `outcome`:
+- `converted`: they booked a meeting, agreed to a trial or committed to a next step; a "thanks" is not that
+- `not_interested`: they declined
+- `wrong_fit`: their situation isn't one we solve
+- `no_budget`: they have the problem but can't or won't pay
+- `has_solution`: what they use works for them
+- `bad_timing`: interested, but not now
+- `unresponsive`: nothing is left to answer
 
-Keep it open by answering. End it only when it has reached its end, and say why with `outcome`:
-- `converted` — they explicitly booked a meeting, agreed to a trial, or committed to a concrete next step. A polite "thanks", an acknowledgment, or silence does NOT count as converted.
-- `not_interested` — they heard us out and explicitly declined
-- `wrong_fit` — their situation doesn't match what we solve
-- `no_budget` — they have the problem but can't or won't pay
-- `has_solution` — they're already using something that works for them
-- `bad_timing` — interested but not now
-- `unresponsive` — they replied once and then went quiet mid-thread with nothing left to answer
-
-A request to *stop being contacted* is not an ending with an outcome: it is `stop`. "Not interested, thanks" is `not_interested`; "not interested, please don't email me again", "take me off your list", "remove me" are `stop`.
-
-Do not end a conversation that is still teaching us something. A lead who answers questions is worth continuing even if they will never buy.
-
-**Ending the deal is not how you stop emailing someone.** Silence already does that: if you reply and they never write back, the deal closes on its own. So end one that has genuinely reached its end, not one that might go quiet — when in doubt, reply and let the lead decide.
+Someone who asks not to be written to again is a `stop`, not an outcome.

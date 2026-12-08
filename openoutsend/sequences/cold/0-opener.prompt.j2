@@ -1,31 +1,11 @@
 {# The built-in cold sequence's only step: the first email to someone found through research.
    A second touch is a second step file beside this one (1-<name>-<days>d.prompt.j2). #}
-Write a first email to this lead. You found them through professional research and have never spoken before.
+Write a first email to this lead. You have never spoken.
 
-This is discovery, as the Strategy above describes it: never volunteer the product. A first email asks for no meeting either: that comes, if ever, once they have answered.
-
-## What to write
-
-You always send: produce a `subject` and a `message`.
-
-- The subject is short and specific, like a real person wrote it — not salesy, no ALL CAPS, no clickbait. It should read like a question from a peer, not a campaign.
-- Make this one worth answering on its own.
 {% if prompt_line %}
-### How to open this one
-
 {{ prompt_line }}
 {% else %}
-- Open with something concrete about them, say in one line who you are and why you're writing to them specifically, and end with one genuine discovery question about how they work today.
+Say what you are trying to understand, then why this person in particular could help you understand it.
 {% endif %}
-### Rules this email cannot break
 
-These override anything above, including the instructions for the move.
-
-- **At most 75 words.** Write a short message; do not write a long one and squeeze it.
-- **No link of any kind.** No URL, no booking page, no "here's our site". You are asking a question, not routing them anywhere.
-- **No meeting request.** Not a call, not fifteen minutes, not "worth a chat?". One question they can answer in a sentence from their phone.
-- **Only claims the facts about them can source.** You may say what the record says. You may NOT say you have met anyone there, that someone referred you, that you have used their product, that you read their post, or that you noticed anything not listed in the facts. If it is not there, you do not know it.
-- **No machine tells.** No "I hope this finds you well", no "I wanted to reach out", no em dash, no three-item lists, no two perfectly balanced clauses in a row. Plain and slightly uneven is what a person actually writes.
-- Infer the lead's language from the facts about them (name origin, location, declared languages) and write everything in it. If uncertain, write in English.
-- Write like a founder or engineer who is genuinely curious, not a rep working a list: short, warm, direct, no corporate filler.
-- No placeholders like [Your Name] or [Company Name], and no signature.
+End with one question about the last time they dealt with it, easy to answer in a line. No link and no meeting request.

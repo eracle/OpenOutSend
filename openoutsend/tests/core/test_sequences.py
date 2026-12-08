@@ -221,7 +221,7 @@ class TestReplies:
             sequence.reply.render(first_name="Asha")
 
     def test_the_built_in_one_says_when_a_deal_ends(self):
-        assert sequences.BUILT_IN_REPLY.render().startswith("This lead has replied.")
+        assert "End it only when they have clearly ended it" in sequences.BUILT_IN_REPLY.render()
 
 
 class TestTheFrame:

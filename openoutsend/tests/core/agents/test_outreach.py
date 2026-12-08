@@ -59,8 +59,8 @@ class TestTheFrame:
         assert "You follow the Mom Test method." in frame
         assert "Never volunteer the product." in frame
         assert "never ask for a meeting" not in frame
-        assert "Never claim to have done something outside this conversation" in frame
-        assert "No link of any kind" not in frame
+        assert "Say only what is true" in frame
+        assert "No link" not in frame
 
     def test_it_asks_for_a_short_message_as_on_linkedin_not_for_an_email(self, deal):
         from openoutsend.core.agents.outreach import Email, render_frame
@@ -76,8 +76,8 @@ class TestTheFrame:
 
         frame = render_frame(deal)
 
-        assert "Carry one genuine thing from your past with this person" in frame
-        assert "rather than fake familiarity" in frame
+        assert "Make it one only this person could get" in frame
+        assert "If you know nothing like that, leave it out" in frame
 
     def test_it_says_how_long_ago_we_wrote_and_how_many_went_unanswered(self, deal):
         from openoutsend.core.agents.outreach import render_frame
@@ -102,7 +102,6 @@ class TestTheFrame:
         frame = frame_for("someone@example.com")
 
         assert "## Our Product/Service" not in frame and "## Campaign Target" not in frame
-        assert "how they handle the problem we work on today" in frame
         assert "propose a couple of concrete times" in frame
 
     def test_a_lead_with_no_facts_yet_falls_back_to_the_raw_profile_text(self, site_config):
@@ -317,10 +316,8 @@ class TestTheColdOpener:
 
         prompt = self._render(deal, choose("plain-ask"))
 
-        assert "No link of any kind" in prompt
-        assert "No meeting request" in prompt
-        assert "At most 75 words" in prompt
-        assert "A first email asks for no meeting either" in prompt
+        assert "End with one question" in prompt
+        assert "No link and no meeting request" in prompt
 
     def test_an_install_with_no_lines_still_renders_an_opener(self, deal):
-        assert "one genuine discovery question" in self._render(deal, None)
+        assert "Say what you are trying to understand" in self._render(deal, None)

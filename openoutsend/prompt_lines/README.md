@@ -27,13 +27,11 @@ overridden without editing an installed package and without losing the edit on u
 
 ## What belongs in one, and what never does
 
-**In:** the move, why it works, the shape of the ask, which leads it suits.
+**In:** the move, in a sentence or two. Which leads it suits goes in `when`.
 
-**Out:** anything the step already says — the recipient's language, the word ceiling,
-no links, no meeting request, no signature, sourced claims only. Those live in the step
-file (`sequences/cold/0-opener.prompt.j2`, under *Rules this email cannot break*, which
-override the move) precisely so that a dozen files do not have to remember them, and so
-no line can drop one by being edited carelessly.
+**Out:** why it works, and anything the frame or the step already says — the recipient's
+language, the length, the one question, no links, no meeting request, no signature, only
+what is true.
 
 **Never a mail-merge template.** `Hi {{first_name}}, I noticed {{company}}…` is what
 Instantly already does, and doing it here throws away the reason there is a model in the

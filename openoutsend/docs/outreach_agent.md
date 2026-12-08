@@ -41,10 +41,10 @@ awaiting_E<k>  ── the step's day comes ──▶  sending_E<k>  ── a box
 
 ## The prompts
 
-- **A sequence step**: a step file (`core/sequences.py`). A `.txt.j2` step never reaches the model: it is sent as written. Cold's only step is `sequences/cold/0-opener.prompt.j2`, which carries the cold rules (75 words, no link, no meeting request, sourced claims only) and draws the move from the prompt-line pool with `{{ prompt_line }}`.
+- **A sequence step**: a step file (`core/sequences.py`). A `.txt.j2` step never reaches the model: it is sent as written. Cold's only step is `sequences/cold/0-opener.prompt.j2`, which asks for one question, no link and no meeting request, and draws the move from the prompt-line pool with `{{ prompt_line }}`.
 - **A reply's turn**: the folder's own `reply[-<days>d].j2`, rendered with the deal's fields. A folder without one gets the built-in `core/templates/prompts/deal_reply.j2`, which says when a deal ends and with which outcome. `<days>d` is how many business days of silence close the deal after its last step; without it, `CONVERSATION_CLOSES_AFTER_BUSINESS_DAYS`.
 
-**The rules live in the prompts.** Both are written inside the frame, the system prompt of every call, which carries the rules every message shares: the Mom Test strategy in two modes, Discovery (the default, and where the model stays) and Pitching (only on an explicit pull), what the writer can do and must never claim, and how a message reads (short, as on LinkedIn, with one genuine thing from the past with this person, or nothing). What one message is for sits in its own prompt, and so does cold's word ceiling. There is no validation of content after the fact and no retry; a draft is sent as written.
+**The rules live in the prompts.** Both are written inside the frame, the system prompt of every call, which carries the rules every message shares: the Mom Test strategy (one question about something that happened, the product only when they ask), saying only what is true, and how a message reads (short, as on LinkedIn, with something only this person could get, or nothing). Keep them few: a small model given many rules follows none of them well. What one message is for sits in its own prompt. There is no validation of content after the fact and no retry; a draft is sent as written.
 
 ## The history
 
