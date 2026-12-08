@@ -12,6 +12,7 @@ from unittest.mock import patch
 from django.utils import timezone
 
 from openoutsend.core.agents.outreach import Email
+from openoutsend.core.config import SiteConfig, configured
 from openoutsend.core.sequences import cold
 from openoutsend.emails.models import Mailbox, Thread
 from openoutsend.emails.sender import (
@@ -187,6 +188,19 @@ class TestSendEmailSignature:
     def test_body_carries_only_opt_out_and_attribution_when_signature_unset(self):
         """A never-asked box (NULL) sends unsigned rather than crashing on None."""
         assert self._sent_body(None) == f"Body\n\n{OPT_OUT_LINE}\n\n{ATTRIBUTION}\n"
+
+    def test_the_configs_signature_signs_in_place_of_the_boxs(self):
+        with configured(SiteConfig(signature="Ada\nlinkedin.com/in/ada")):
+            body = self._sent_body("Eracle")
+        assert body == f"Body\n\nAda\nlinkedin.com/in/ada\n\n{OPT_OUT_LINE}\n\n{ATTRIBUTION}\n"
+
+    def test_a_config_that_says_unsigned_drops_the_boxs(self):
+        with configured(SiteConfig(signature="")):
+            assert self._sent_body("Eracle") == f"Body\n\n{OPT_OUT_LINE}\n\n{ATTRIBUTION}\n"
+
+    def test_a_config_that_names_none_leaves_the_boxs(self):
+        with configured(SiteConfig()):
+            assert "Eracle" in self._sent_body("Eracle")
 
 
 @pytest.mark.django_db

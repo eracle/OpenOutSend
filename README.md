@@ -28,7 +28,7 @@ by construction rather than by discipline.
 ## Legal notice
 
 Every message this sends ends with one added line, `Sent with OpenOutreach`, appended after your
-signature and opt-out (`openoutsend/emails/sender.py`). **It is always on — there is no setting to
+signature and any opt-out line (`openoutsend/emails/sender.py`). **It is always on — there is no setting to
 remove it.** It carries no link, no pixel, and no per-install identifier; nothing reports back whether a
 send happened or whether the line survived. This is how the project sustains itself with no
 subscription fee, no promo campaign, and no markup on anything you buy through it.
@@ -180,7 +180,11 @@ answers none. A step sent as written (`.txt.j2`) is skipped for a lead who has w
 deal's thread, since the script was written for someone silent; a step written from a prompt still
 goes, because the model reads the conversation.
 
-**Asking to stop is honoured on any step.** Every email's footer names the way out. A reply whose
+**Asking to stop is honoured on any step.** Every email carries a `List-Unsubscribe` header, and the
+footer of one sent as written names the way out. An email the model wrote has no such line, since it
+reads as one person writing to another, unless nothing reads the replies (a resend install with no
+`OUTSEND_REPLY_TO`). Some laws ask for a visible opt-out in commercial email: where yours does, put
+one in your signature. A reply whose
 own text carries the word `stop` suppresses the address when the mail pass reads it, and so does
 mail to the unsubscribe alias. Any other wording, and an insult, is read by the model in the turn
 that answers the reply.
@@ -264,7 +268,7 @@ four commands that run it.
 | Connected by | `OUTSEND_MAILBOX_ADDRESS` + app password | `OUTSEND_MAILBOX_ADDRESS` + `OUTSEND_RESEND_API_KEY`, on a domain verified in Resend |
 | Replies | read over IMAP and answered | with `OUTSEND_REPLY_TO`, polled from Resend Inbound and answered; without it, not read — they go wherever the domain forwards them |
 | Bounces, complaints | read from the inbox | polled from Resend's email list every pass |
-| Opt-out | *Reply "stop"*, and a `mailto:` header | the line's `unsubscribe_url`, in the footer and a one-click `List-Unsubscribe` |
+| Opt-out | a `mailto:` header, and *Reply "stop"* in the footer of an email sent as written | the line's `unsubscribe_url`, in a one-click `List-Unsubscribe` and in the footer of an email sent as written (of every email without `OUTSEND_REPLY_TO`) |
 | Daily cap | 100; with `OUTSEND_ENFORCE_WARM_CAPACITY=on`, measured from the Sent folder, ramping from 5 | declared: `OUTSEND_DAILY_CAP`, 50 by default |
 
 Spacing and the sending window apply to both.
@@ -403,7 +407,7 @@ are not fields: a box is connected once and kept in the store, the operator is a
 | `OUTSEND_OPERATOR_NAME` / `OUTSEND_OPERATOR_EMAIL` | who signs the mail, and the address every send is blind-copied to (blank for none) |
 | `OUTSEND_MAILBOX_ADDRESS` / `OUTSEND_MAILBOX_PASSWORD` | the box to send from, and its **app password** — a Google box rejects the login password |
 | `OUTSEND_SMTP_HOST` / `OUTSEND_SMTP_PORT` / `OUTSEND_IMAP_HOST` / `OUTSEND_IMAP_PORT` | only for a box that is not on Google Workspace; those four default to Gmail's and are never prompted for |
-| `OUTSEND_SIGNATURE` | the sign-off appended to every send from that box; empty declines one for good |
+| `OUTSEND_SIGNATURE` | the sign-off under every email, as many lines as you like (`$'Ada\nlinkedin.com/in/ada'`); it signs every send of the run, whichever box it leaves from. Unset or blank, each box signs with the one it was connected with. A program hands it in as `SiteConfig(signature=...)`, where `""` sends unsigned |
 | `OUTSEND_TRANSPORT` | `mailbox` (the default) or `resend` — see *Sending through Resend* |
 | `OUTSEND_RESEND_API_KEY` | a resend install's **full-access** key, in place of `OUTSEND_MAILBOX_PASSWORD` |
 | `OUTSEND_DAILY_CAP` | a resend install's first contacts per day; 50 by default |

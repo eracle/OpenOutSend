@@ -61,6 +61,7 @@ SENDING_ENV = {
     "transport": "OUTSEND_TRANSPORT",
     "daily_cap": "OUTSEND_DAILY_CAP",
     "reply_to": "OUTSEND_REPLY_TO",
+    "signature": "OUTSEND_SIGNATURE",
     "conversations": "OUTSEND_CONVERSATIONS",
     "enforce_warm_capacity": "OUTSEND_ENFORCE_WARM_CAPACITY",
     "enforce_work_hours": "OUTSEND_ENFORCE_WORK_HOURS",
@@ -109,6 +110,10 @@ class SiteConfig:
     # Where a resend install's mail is answered: an address on a domain whose MX is
     # Resend's Inbound. Blank: replies go to the From address and nothing reads them.
     reply_to: str = ""
+    # The sign-off under every email, as many lines as it has (a name, a LinkedIn URL).
+    # None: each box's own (`Mailbox.signature`). "": unsigned, whatever the box says. A
+    # blank variable reads as unset, so only a config handed in can say "".
+    signature: str | None = None
     # Whether a sequence ends in a conversation the model holds (`conf.py`, off).
     conversations: bool = False
     # The measured warmup ramp on a mailbox's first contacts (`emails/warmth.py`), off:

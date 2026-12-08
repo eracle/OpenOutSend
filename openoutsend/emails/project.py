@@ -157,7 +157,8 @@ def _dsn_status(ndr: Message) -> str:
 
 
 def asks_to_stop(own_text: str) -> bool:
-    """Whether a reply's own text carries the word every email's footer offers as the exit.
+    """Whether a reply's own text carries the opt-out word, which the footer of an
+    email sent as written offers as the exit.
 
     *own_text* is what they wrote, the quoted history already stripped
     (``parsing.body_text``). Not every client marks what it quotes, so our own footer

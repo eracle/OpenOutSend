@@ -61,12 +61,12 @@ def send_email(
 ):
     """Send ``body`` from ``mailbox`` to ``to_address``; return its ``Message`` row.
 
-    The mailbox's signature, the opt-out block and the product attribution line
-    are appended to ``body`` here rather than at the call sites, so every send —
-    a step or an answer — carries all three, in the order body → signature →
-    opt-out → attribution. The matching ``List-Unsubscribe`` header goes on the
-    same message: header and body line are two halves of one opt-out, and only
-    building them together makes it impossible to ship one without the other.
+    The signature (the config's, else the mailbox's), the opt-out line and the product
+    attribution line are appended to ``body`` here rather than at the call sites, in the
+    order body → signature → opt-out → attribution. Every send carries the
+    ``List-Unsubscribe`` header. The visible opt-out line is left off an email the model
+    wrote (one with a ``prompt``), which reads as one person writing to another
+    (``_shows_opt_out``).
 
     **The send joins the mail log before it is attempted**, and what the receiver
     answers is recorded against it: an ``accepted`` event carrying the SMTP queue
@@ -100,13 +100,14 @@ def send_email(
 
     ``unsubscribe_url`` is the line's own opt-out link, and a resend box cannot send
     without one: with no mailbox to read, a *Reply "stop"* would reach nobody, so the
-    link is the opt-out in both the header and the footer (``_opt_out_for``).
+    link is the opt-out in the header and in the footer that shows one (``_opt_out_for``).
     """
     from openoutsend.emails import resend
     from openoutsend.emails.delivery_policy import record_failure
 
     email_message = _build_message(
-        mailbox, to_address, subject, body, bcc, in_reply_to, references, unsubscribe_url)
+        mailbox, to_address, subject, body, bcc, in_reply_to, references, unsubscribe_url,
+        model_wrote_it=bool(prompt))
 
     def record():
         return _record_send(mailbox, email_message, body, thread, prompt_line, prompt, step,
@@ -188,7 +189,7 @@ def _sent_block(subject: str, body: str) -> str:
 
 
 def _build_message(mailbox, to_address, subject, body, bcc, in_reply_to, references,
-                   unsubscribe_url="") -> EmailMessage:
+                   unsubscribe_url="", *, model_wrote_it=False) -> EmailMessage:
     """Assemble the email with threading headers and a domain-anchored Message-ID.
 
     **A resend opener names itself in ``References``.** Resend replaces the Message-ID
@@ -222,8 +223,10 @@ def _build_message(mailbox, to_address, subject, body, bcc, in_reply_to, referen
         message["References"] = references or in_reply_to
     elif mailbox.is_resend:
         message["References"] = message["Message-ID"]
-    signed = _sign(body, mailbox.signature)
-    message.set_content(_attribute(_opt_out_for(mailbox, signed, unsubscribe_url)))
+    text = _sign(body, _signature_for(mailbox))
+    if _shows_opt_out(mailbox, model_wrote_it):
+        text = _opt_out_for(mailbox, text, unsubscribe_url)
+    message.set_content(_attribute(text))
     return message
 
 
@@ -240,8 +243,18 @@ def _list_unsubscribe(from_address: str) -> str:
     return f"<mailto:{unsubscribe_address(from_address)}?subject=unsubscribe>"
 
 
+def _signature_for(mailbox) -> str | None:
+    """The sign-off of a send from *mailbox*: the config's when it names one, "" included,
+    else the box's own. One box may carry several people's campaigns, so whose name goes
+    under an email is the run's to say."""
+    from openoutsend.core.config import current
+
+    signature = current().signature
+    return mailbox.signature if signature is None else signature
+
+
 def _sign(body: str, signature: str | None) -> str:
-    """Append the mailbox's sign-off, separated by a blank line.
+    """Append the sign-off, separated by a blank line.
 
     Declined ("") or never asked (None) ⇒ body unchanged.
     """
@@ -249,6 +262,18 @@ def _sign(body: str, signature: str | None) -> str:
     if not signature:
         return body
     return f"{body.rstrip()}\n\n{signature}\n"
+
+
+def _shows_opt_out(mailbox, model_wrote_it: bool) -> bool:
+    """Whether the footer names the way out.
+
+    An email sent as written does. One the model wrote does not: it is one person
+    writing to another, who answers "no thanks" as they would to anyone, and the
+    ``List-Unsubscribe`` header is on it all the same. The exception is a resend box with
+    no ``OUTSEND_REPLY_TO``, whose replies nothing reads: there the link is the only exit.
+    """
+    nobody_reads_replies = mailbox.is_resend and not reply_to()
+    return not model_wrote_it or nobody_reads_replies
 
 
 OPT_OUT_WORD = "stop"
@@ -260,9 +285,9 @@ def _opt_out(body: str) -> str:
 
     Plain text rather than a link: a typed reply works in every client, including
     the ones where Gmail declines to render its own unsubscribe button — which, for a
-    low-volume box sending one-to-one shaped mail, is most of them. Without this line
-    those recipients have no visible exit but the spam button, and a complaint costs
-    the sending reputation everything else here is built to protect.
+    low-volume box, is most of them. Without this line the reader of a templated email
+    has no visible exit but the spam button, and a complaint costs the sending
+    reputation everything else here is built to protect.
 
     **The quoted word is load-bearing.** `emails/project.py` matches it in a reply's
     own text before any model is consulted, so the one wording this asks for is

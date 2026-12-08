@@ -3,11 +3,10 @@
 
 The three legs, and what each one locks down:
 
-  * **Advertised** — every send carries the ``List-Unsubscribe`` header *and* a
-    visible reply-line. The header is what receiving filters read; the line
-    reaches the clients that render no unsubscribe button of their own. Both are
-    asserted on the same message, since either alone leaves someone with no exit
-    but the spam button.
+  * **Advertised** — every send carries the ``List-Unsubscribe`` header, and one sent
+    as written a visible reply-line too. The header is what receiving filters read;
+    the line reaches the clients that render no unsubscribe button of their own. An
+    email the model wrote reads as one person's to another and has the header alone.
   * **Detected** — a client-generated unsubscribe (no threading headers, found
     box-wide by the ``+unsub`` alias during the mail pass), a reply carrying the
     word the reply-line asks for (matched by code in the same pass, on whichever
@@ -87,6 +86,11 @@ class TestOptOutIsAdvertised:
         """The header reaches the filters; this reaches the clients that don't
         render an unsubscribe button of their own."""
         assert OPT_OUT_LINE in _sent_message().get_content()
+
+    def test_an_email_the_model_wrote_has_the_header_and_no_line(self):
+        message = _sent_message(prompt="Ask about their work.")
+        assert message["List-Unsubscribe"] == f"<mailto:{ALIAS}?subject=unsubscribe>"
+        assert message.get_content() == f"Body\n\nEracle\n\n{ATTRIBUTION}\n"
 
     def test_the_line_quotes_the_word_the_mail_pass_matches(self):
         """Reword the sentence freely; the word it asks for is the one code honours."""

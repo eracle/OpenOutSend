@@ -13,6 +13,7 @@ from unittest.mock import patch
 import pytest
 from django.utils import timezone
 
+from openoutsend.core.config import SiteConfig, configured
 from openoutsend.emails import resend, resend_events
 from openoutsend.emails.delivery_policy import Response, classify
 from openoutsend.emails.models import DeliveryEvent, Message, Thread, Transport
@@ -151,6 +152,18 @@ class TestResendSend:
         text = call.args[1]["text"]
         assert UNSUBSCRIBE in text
         assert OPT_OUT_LINE not in text
+
+    def test_an_email_the_model_wrote_keeps_the_link_in_the_header_alone(self):
+        with configured(SiteConfig(transport="resend", reply_to="me@in.corp.com")):
+            _, call = self._send(_resend_box(), prompt="Ask about their work.")
+        payload = call.args[1]
+        assert payload["headers"]["List-Unsubscribe"] == f"<{UNSUBSCRIBE}>"
+        assert UNSUBSCRIBE not in payload["text"]
+
+    def test_with_nobody_reading_replies_the_models_email_shows_the_link_too(self):
+        with configured(SiteConfig(transport="resend")):
+            _, call = self._send(_resend_box(), prompt="Ask about their work.")
+        assert UNSUBSCRIBE in call.args[1]["text"]
 
     def test_a_later_step_threads_on_the_chain(self):
         box = _resend_box()

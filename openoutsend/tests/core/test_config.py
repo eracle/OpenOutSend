@@ -65,6 +65,12 @@ class TestFromEnv:
         clean_env.setenv("OUTSEND_DAILY_CAP", "   ")
         assert SiteConfig.from_env().daily_cap == SiteConfig().daily_cap
 
+    def test_a_signature_keeps_its_lines_and_a_blank_one_is_unset(self, clean_env):
+        clean_env.setenv("OUTSEND_SIGNATURE", "Ada\nlinkedin.com/in/ada\n")
+        assert SiteConfig.from_env().signature == "Ada\nlinkedin.com/in/ada"
+        clean_env.setenv("OUTSEND_SIGNATURE", "")
+        assert SiteConfig.from_env().signature is None
+
     def test_a_cap_that_is_not_a_number_is_refused(self, clean_env):
         clean_env.setenv("OUTSEND_DAILY_CAP", "lots")
         with pytest.raises(OutsendError, match="OUTSEND_DAILY_CAP"):

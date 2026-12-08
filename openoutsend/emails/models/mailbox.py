@@ -144,10 +144,9 @@ class Mailbox(models.Model):
     password = EncryptedTextField()
     from_address = models.EmailField(max_length=320)
     # Sign-off appended verbatim to every email sent from this box (steps and
-    # answers alike). Per box, not global: the signature is part of the sending
-    # identity, and a second box is usually a second identity. The email agent is
-    # told its signature is added after the body (prompts/frame.j2), so this is the
-    # only sign-off.
+    # answers alike) by a run whose config names none (``SiteConfig.signature``). The
+    # email agent is told its signature is added after the body (prompts/frame.j2), so
+    # this is the only sign-off.
     # NULL and "" are distinct: NULL means never asked (the onboarding signature
     # step backfills those), "" means the operator declined one and must stick —
     # collapsing them would re-ask a declining operator on every startup.
