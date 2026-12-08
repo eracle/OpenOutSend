@@ -24,7 +24,7 @@ from django.db.models import CharField, Exists, OuterRef, Subquery, Value
 from django.db.models.functions import Cast, Concat
 from django.utils import timezone
 
-from openoutsend.leads.states import COMPLETED, machine_name
+from openoutsend.leads.states import ENDED, UNDELIVERABLE, UNSUBSCRIBED, machine_name
 
 
 class Lead(models.Model):
@@ -83,50 +83,6 @@ class Lead(models.Model):
         return self.linkedin_url or self.email or f"lead:{self.lead_id}"
 
 
-class Outcome(models.TextChoices):
-    """Why a conversation ended — the outreach agent's own vocabulary.
-
-    These are *conversation* states, confounded by the sending skill, which is
-    exactly why the boundary declines to send them back across the pipe. They are
-    useful here, to the operator and to the learner over the send log, and nowhere
-    else.
-
-    **The last five are not the agent's**, which is why they are listed apart: the
-    agent may choose any of the first seven, and these five are written by the code
-    that learns the fact. They are outcomes all the same — a deal that ended because
-    somebody asked to stop ended for a reason, and the reader of a funnel should not
-    have to know that five of the twelve are kept in a different column.
-    """
-
-    CONVERTED = "converted"
-    NOT_INTERESTED = "not_interested"
-    WRONG_FIT = "wrong_fit"
-    NO_BUDGET = "no_budget"
-    HAS_SOLUTION = "has_solution"
-    BAD_TIMING = "bad_timing"
-    UNRESPONSIVE = "unresponsive"
-
-    # Distinct from `not_interested`, which is a verdict on the offer: this one is a
-    # verdict on being written to at all, and it is the only outcome carrying a duty —
-    # the address goes on the account-wide list and stays there.
-    UNSUBSCRIBED = "unsubscribed"
-    # The receiver said there is nobody at that address. Deliberately not
-    # `unsubscribed`: nobody asked for anything, and a row reading as withdrawn consent
-    # when it is really a dead mailbox misstates what happened to whoever reads the
-    # funnel later.
-    UNDELIVERABLE = "undeliverable"
-    # Every step of the sequence was already past its grace when the lead was
-    # enrolled (`leads/lifecycle.opening_step`), so nothing was ever sent. Not
-    # `unresponsive`: nobody was asked anything.
-    MISSED = "missed"
-    # The producer piped the line with `stop`: whatever the sequence was for has
-    # happened by other means (a payment), and only the producer knows what.
-    STOPPED = "stopped"
-    # Every step went and the install holds no conversations (`core/conf.conversations`):
-    # the sequence was a broadcast, and nobody was waited on.
-    SENT = "sent"
-
-
 def _current_state():
     """The library's current-state row of the deal a query is on.
 
@@ -151,8 +107,8 @@ class DealQuerySet(models.QuerySet):
         return self.filter(Exists(_current_state().filter(state__in=states)))
 
     def open(self) -> DealQuerySet:
-        """The deals that have started and not reached `completed`."""
-        return self.filter(Exists(_current_state().exclude(state=COMPLETED)))
+        """The deals that have started and not ended."""
+        return self.filter(Exists(_current_state().exclude(state__in=ENDED)))
 
     def with_state(self) -> DealQuerySet:
         """Each deal with ``current_state`` and ``entered_at``: where it rests, since when."""
@@ -173,7 +129,8 @@ class Deal(models.Model):
 
     **Its state is not a column.** Its sequence's machine (`leads/lifecycle.py`) keeps
     it in the library's table, and every move is logged there; `state` reads it, and
-    `Deal.objects.in_state(...)` filters on it. Which step it is owed is that state.
+    `Deal.objects.in_state(...)` filters on it. Which step it is owed is that state, and
+    so is why it ended.
     """
 
     class Meta:
@@ -184,7 +141,9 @@ class Deal(models.Model):
     objects = DealQuerySet.as_manager()
 
     lead = models.ForeignKey(Lead, on_delete=models.CASCADE, related_name="deals")
-    outcome = models.CharField(max_length=20, choices=Outcome.choices, blank=True, default="")
+    # Why a deal resting in `completed` ended (`leads/states.COMPLETED`). Nothing here
+    # reads or writes it: it is kept for whoever moves those deals to the final state it names.
+    outcome = models.CharField(max_length=20, blank=True, default="")
     # Why the LLM chose this lead, in its own words. **Operator-facing**: it is the
     # evidence for the person running this, third-person and evaluative, and it never
     # goes in a message. The mail is written from `Lead.profile_text` instead.
@@ -292,7 +251,14 @@ class Suppression(models.Model):
     out is how they get mailed again.
     """
 
+    class Cause(models.TextChoices):
+        """Why an address is on the list, as the state its open deals end in."""
+
+        UNSUBSCRIBED = UNSUBSCRIBED, "They asked to stop"
+        UNDELIVERABLE = UNDELIVERABLE, "Nobody is at the address"
+
     email = models.EmailField(unique=True)
+    cause = models.CharField(max_length=20, choices=Cause.choices, default=Cause.UNSUBSCRIBED)
     # Where the opt-out came from — a worded reply, the `+unsub` alias, a bounce.
     # Free text: it is read by a person looking at a row, never branched on.
     reason = models.CharField(max_length=200, blank=True, default="")

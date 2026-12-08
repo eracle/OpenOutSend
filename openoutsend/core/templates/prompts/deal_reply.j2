@@ -1,14 +1,6 @@
-{# How a deal is answered when its sequence has no reply file of its own (core/sequences.py). It
-   says only when a deal ends and why: how to hold the conversation is the frame's. -#}
+{# How a deal is answered when its sequence has no reply file of its own (core/sequences.py). When
+   a deal ends, and as what, is in the descriptions of its final states (leads/lifecycle.py); how
+   to hold the conversation is the frame's. -#}
 They wrote back. Answer them, and keep the conversation open while it still teaches you something.
 
-End it only when they have clearly ended it, and say why with `outcome`:
-- `converted`: they booked a meeting, agreed to a trial or committed to a next step; a "thanks" is not that
-- `not_interested`: they declined
-- `wrong_fit`: their situation isn't one we solve
-- `no_budget`: they have the problem but can't or won't pay
-- `has_solution`: what they use works for them
-- `bad_timing`: interested, but not now
-- `unresponsive`: nothing is left to answer
-
-Someone who asks not to be written to again is a `stop`, not an outcome.
+Move them to another state only when they have clearly ended it.

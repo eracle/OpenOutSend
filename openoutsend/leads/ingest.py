@@ -45,8 +45,8 @@ from django.utils.dateparse import parse_datetime
 
 from openoutsend.core.sequences import named
 from openoutsend.leads.lifecycle import machine_for
-from openoutsend.leads.models import Deal, Lead, Outcome
-from openoutsend.leads.states import COMPLETED
+from openoutsend.leads.models import Deal, Lead
+from openoutsend.leads.states import ENDED
 from openoutsend.leads.suppression import is_suppressed, normalize
 
 logger = logging.getLogger(__name__)
@@ -237,15 +237,14 @@ def _upsert_deal(lead: Lead, sequence: str, machine, record: dict, suppressed: b
     `reason` is refreshed on every arrival — that is the correction a re-ingest most
     often *is*. The state is not: a conversation that has started or ended is this
     side's own business, and a producer re-printing its whole export every night
-    must never reset it. The one state ingest sets is the terminal one, and only
-    downwards — and a deal that already reached it keeps the outcome it reached it
-    with, exactly as `suppress_email` leaves one alone. Ending is not sendable, so
-    there is nothing to enforce and nothing to overwrite.
+    must never reset it. The only move ingest makes is to an ending, and a deal that
+    already ended stays as it ended, exactly as `suppress_email` leaves one alone.
+    Ending is not sendable, so there is nothing to enforce and nothing to overwrite.
 
     A new deal is started in its sequence's machine in the same transaction as its row,
     so no deal exists without a state. A suppressed one, or one piped with `stop`, is
-    then ended by its own move, which leaves a move to `completed` in the log rather
-    than a deal born ended.
+    then ended by its own move, which leaves that move in the log rather than a deal
+    born ended.
     """
     with transaction.atomic():
         deal, created = Deal.objects.get_or_create(lead=lead, sequence=sequence)
@@ -265,9 +264,7 @@ def _upsert_deal(lead: Lead, sequence: str, machine, record: dict, suppressed: b
 
     if updated:
         deal.save(update_fields=[*updated, "updated_at"])
-    if (suppressed or deal.stop) and deal.state != COMPLETED:
-        if suppressed:
-            deal.outcome = Outcome.UNSUBSCRIBED
+    if (suppressed or deal.stop) and deal.state not in ENDED:
         machine.fire(deal.pk, entity=deal)
     return deal
 

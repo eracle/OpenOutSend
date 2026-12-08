@@ -114,9 +114,8 @@ who wrote back, in whatever state their deal rests, is handed over before any st
 with `step: "reply"`, the line they were piped with as `fields`, and everything that passed with
 them followed by how to answer it as `prompt`. Answer with `--body` alone: it goes in their thread
 at once, whatever the send clocks say, and is logged as a turn decided by `agent`. Ending the deal
-or stopping is not an answer `--agent-draft` takes: `agfsm fire deal-<sequence>:<id> --answer
-'{"to": "completed", "outcome": "not_interested"}'` ends one deal, and `--answer '{"to":
-"completed", "stop": true}'` honours a request to be left alone.
+is not an answer `--agent-draft` takes: `agfsm fire deal-<sequence>:<id> --answer not_interested`
+ends one deal, and `--answer unsubscribed` honours a request to be left alone.
 
 **`--agent-draft` also drops the model out of
 `outsend check`'s requirements for that run** — `OUTSEND_AI_MODEL`/`OUTSEND_LLM_API_KEY` are never
@@ -157,10 +156,12 @@ a copy of the `cold/` folder at `~/.openoutsend/sequences/cold/` replaces it who
 
 **A sequence is a machine, and a deal's state is where it is in it.** Each step is two states: the
 deal waits for the step's day (`awaiting_E<k>`), then for a box the guards say is free
-(`sending_E<k>`). Each state has one handler, which first ends a deal that must stop and then does the
-state's own work. After the last send the deal is `completed`, with an outcome saying why: `sent`
-when nothing more was owed. `agfsm --machine openoutsend.leads.lifecycle:cold show` prints the
-built-in sequence's graph, and any folder under `~/.openoutsend/sequences/` by its name.
+(`sending_E<k>`). How a deal ended is its state too, one final state per way to end: `sent` after the
+last step, `missed` when every step was past on arrival, `stopped` by a piped `stop`, `unsubscribed`
+and `undeliverable` by the suppression list, from any state, before anything else is tried. `agfsm
+--machine openoutsend.leads.lifecycle:cold show` prints the built-in sequence's graph, and any folder
+under `~/.openoutsend/sequences/` by its name. A deal that ended before 3.0 rests in `completed`, with
+why in its `outcome` column, and is left there.
 
 **Answering replies is something an install turns on**, with `OUTSEND_CONVERSATIONS=on`. Without it
 a sequence is a broadcast: a reply is stored and read by a person, and no model writes to anyone
@@ -168,8 +169,9 @@ unattended.
 
 **A reply is answered in whatever state the deal rests.** The pass that reads it takes one turn: the
 model reads everything that passed with the lead and answers, and the deal stays where it is; or it
-ends the deal and says why; or it reads a request to be left alone and stops, which puts the address
-on the suppression list. An answer is a move, so the step that follows falls due its days after the
+moves the deal to the ending whose description fits what they wrote (`not_interested`,
+`has_solution`, …). `unsubscribed` is for a request to be left alone, and puts the address on the
+suppression list. An answer is a move, so the step that follows falls due its days after the
 answer. After the last send the deal rests in `closing`, where a reply is still answered, and **five
 working days of silence close it** as `unresponsive`, counted from the last move and never while a
 message waits for an answer. Nothing nudges between steps: a second touch is a second step file.
@@ -236,7 +238,7 @@ outsend send --sequence after-a-demo                    # or in this one alone
   error for that lead, never a blank.
 - **One deal per lead per sequence.** The same `lead_id` piped into cold and into an event sequence is
   two deals. Re-piping into the same sequence is a correction, latest wins key by key, and a line with
-  `"stop": true` ends the deal where it stands, with the outcome `stopped`.
+  `"stop": true` ends the deal where it stands, as `stopped`.
 - **A pass sends every sequence**, cold among them, in one queue, longest due first, because they all
   spend the same boxes' cap, spacing and window, and **at most one message per address**. `--sequence
   F` narrows a pass to `F`, its replies included: a reply in another sequence waits for a pass of

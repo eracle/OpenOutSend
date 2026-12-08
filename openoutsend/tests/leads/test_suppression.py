@@ -6,9 +6,9 @@ import pytest
 
 from openoutsend.core import sequences
 from openoutsend.leads.lifecycle import machine_of
-from openoutsend.leads.models import Lead, Outcome, Suppression
-from openoutsend.leads.states import COMPLETED, CLOSING, awaiting, sending
-from openoutsend.leads.suppression import is_suppressed, suppress_email
+from openoutsend.leads.models import Lead, Suppression
+from openoutsend.leads.states import CLOSING, NOT_INTERESTED, UNDELIVERABLE, UNSUBSCRIBED, awaiting, sending
+from openoutsend.leads.suppression import cause_of, is_suppressed, suppress_email
 from openoutsend.tests.factories import DealFactory, put_in_state, sequence_folder
 
 pytestmark = pytest.mark.django_db
@@ -31,7 +31,7 @@ def test_suppressing_ends_the_open_deals(deal):
 
     deal.refresh_from_db()
     assert ended == 1
-    assert deal.state == COMPLETED
+    assert deal.state == UNSUBSCRIBED
     assert is_suppressed("anna@example.com")
 
 
@@ -42,14 +42,14 @@ def test_a_deal_is_ended_from_wherever_it_is_in_its_sequence(deal, state):
     assert suppress_email("anna@example.com") == 1
 
     deal.refresh_from_db()
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNSUBSCRIBED)
+    assert deal.state == UNSUBSCRIBED
 
 
 def test_each_deal_is_ended_by_its_own_logged_move(deal):
     suppress_email("anna@example.com", reason="asked to stop")
 
     move = machine_of(deal).history(deal.pk)[-1]
-    assert (move.decided_by, move.from_state, move.to_state) == ("code", "closing", "completed")
+    assert (move.decided_by, move.from_state, move.to_state) == ("code", "closing", "unsubscribed")
 
 
 def test_it_reaches_every_lead_holding_the_address(deal):
@@ -59,7 +59,7 @@ def test_it_reaches_every_lead_holding_the_address(deal):
     assert suppress_email("anna@example.com") == 2
 
     other.refresh_from_db()
-    assert (other.state, other.outcome) == (COMPLETED, Outcome.UNSUBSCRIBED)
+    assert other.state == UNSUBSCRIBED
 
 
 def test_it_reaches_the_leads_deal_in_every_sequence(deal, relaunch):
@@ -68,42 +68,26 @@ def test_it_reaches_the_leads_deal_in_every_sequence(deal, relaunch):
     assert suppress_email("anna@example.com") == 2
 
     other.refresh_from_db()
-    assert (other.state, other.outcome) == (COMPLETED, Outcome.UNSUBSCRIBED)
+    assert other.state == UNSUBSCRIBED
     assert machine_of(other).history(other.pk)[-1].decided_by == "code"
 
 
-def test_an_ended_deal_says_why_it_ended(deal):
-    """However the opt-out arrived — the alias, the agent, a re-ingest — the closed
-    deal carries the same reason, so the funnel does not have one ending it cannot
-    account for."""
-    suppress_email("anna@example.com", reason="asked to stop")
-
-    deal.refresh_from_db()
-    assert deal.outcome == Outcome.UNSUBSCRIBED
-
-
 def test_a_dead_address_is_not_a_person_declining(deal):
-    """Both endings are `completed` and neither is sendable; the outcome is the
-    difference, so a dead mailbox never reads as withdrawn consent."""
-    suppress_email("anna@example.com", reason="hard bounce",
-                   outcome=Outcome.UNDELIVERABLE)
+    """Neither is sendable; the cause is the difference, so a dead mailbox never reads as
+    withdrawn consent."""
+    suppress_email("anna@example.com", reason="hard bounce", cause=Suppression.Cause.UNDELIVERABLE)
 
-    deal.refresh_from_db()
-    assert deal.state == COMPLETED
-    assert deal.outcome == Outcome.UNDELIVERABLE
+    assert deal.state == UNDELIVERABLE
+    assert cause_of("Anna@example.com") == Suppression.Cause.UNDELIVERABLE
 
 
 def test_a_finished_conversation_is_left_as_it_ended(deal):
-    """Including the verdict it ended with: an opt-out arriving after a conversation
-    closed changes nothing about how it closed."""
-    put_in_state(deal, COMPLETED)
-    deal.outcome = Outcome.NOT_INTERESTED
-    deal.save(update_fields=["outcome"])
+    """An opt-out arriving after a conversation closed changes nothing about how it closed."""
+    put_in_state(deal, NOT_INTERESTED)
 
     assert suppress_email("anna@example.com") == 0
 
-    deal.refresh_from_db()
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.NOT_INTERESTED)
+    assert deal.state == NOT_INTERESTED
     assert is_suppressed("anna@example.com")
 
 
@@ -116,10 +100,10 @@ def test_addresses_compare_case_insensitively(deal):
 
 def test_re_suppressing_keeps_the_first_answer(deal):
     suppress_email("anna@example.com", reason="the first time they asked")
-    suppress_email("anna@example.com", reason="a second opt-out later")
+    suppress_email("anna@example.com", reason="a bounce later", cause=Suppression.Cause.UNDELIVERABLE)
 
-    assert Suppression.objects.count() == 1
-    assert Suppression.objects.get().reason == "the first time they asked"
+    kept = Suppression.objects.get()
+    assert (kept.reason, kept.cause) == ("the first time they asked", Suppression.Cause.UNSUBSCRIBED)
 
 
 def test_a_blank_address_is_not_a_suppression():
@@ -143,9 +127,9 @@ def test_the_deal_that_is_leaving_is_not_ended_by_the_suppression(deal, relaunch
     deal.refresh_from_db()
     other.refresh_from_db()
     assert ended == 1
-    assert (deal.state, deal.outcome) == (CLOSING, "")
+    assert deal.state == CLOSING
     assert len(machine_of(deal).history(deal.pk)) == moves_before
-    assert (other.state, other.outcome) == (COMPLETED, Outcome.UNSUBSCRIBED)
+    assert other.state == UNSUBSCRIBED
     assert is_suppressed("anna@example.com")
 
 
@@ -166,9 +150,9 @@ def test_a_deal_whose_sequence_folder_cannot_be_found_is_left_open_and_said_so(
     deal.refresh_from_db()
     assert ended == 1
     assert is_suppressed("anna@example.com")
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNSUBSCRIBED)
+    assert deal.state == UNSUBSCRIBED
     stranded.refresh_from_db()
-    assert (stranded.state, stranded.outcome) == (awaiting(0), "")
+    assert stranded.state == awaiting(0)
     (complaint,) = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
     assert "anna@example.com is suppressed" in complaint
     assert "'relaunch' stays open" in complaint and "--sequence" in complaint

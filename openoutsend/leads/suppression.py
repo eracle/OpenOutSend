@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 
-from openoutsend.leads.models import Deal, Outcome, Suppression
+from openoutsend.leads.models import Deal, Suppression
 
 logger = logging.getLogger(__name__)
 
@@ -30,50 +30,55 @@ def is_suppressed(address: str | None) -> bool:
     gate: a row ingested without one is stored, and the check that matters for it
     happens at send, once an enrichment has filled the address in.
     """
+    return cause_of(address) is not None
+
+
+def cause_of(address: str | None) -> str | None:
+    """Why *address* is on the list (``Suppression.Cause``), or ``None`` when it is not."""
     email = normalize(address)
-    return bool(email) and Suppression.objects.filter(email=email).exists()
+    if not email:
+        return None
+    return Suppression.objects.filter(email=email).values_list("cause", flat=True).first()
 
 
 def suppress_email(
     address: str | None,
     *,
     reason: str = "",
-    outcome: str = Outcome.UNSUBSCRIBED,
+    cause: str = Suppression.Cause.UNSUBSCRIBED,
     leaving=None,
 ) -> int:
     """Put *address* on the list for good and end its open conversations.
 
     ``leaving`` is the entity whose own turn is suppressing the address (a reply that
-    asked to stop). When it is a deal, its own handler ends it, so it is not fired here
+    asked to stop). When it is a deal, its own turn ends it, so it is not fired here
     from inside its own move; any other machine's entity has no deal to leave out.
 
     Returns the number of deals ended — the deals rather than the leads, because the
     duty is to stop emailing and a deal is what would have emailed them. A deal that
-    already reached `COMPLETED` is left exactly as it was: an opt-out arriving after a
+    already ended is left exactly as it was: an opt-out arriving after a
     conversation ended changes nothing about how it ended.
 
-    ``outcome`` says *why the mailing stopped*. Somebody who asked to stop ends
-    `unsubscribed`; an address the receiver says is dead ends `undeliverable`
-    (`emails/delivery_policy.stop_mailing`). Both are `COMPLETED` and neither is
-    sendable — the difference is what the funnel says happened, and it is a column of
-    choices rather than a second terminal state, so every ending is read the same way.
+    ``cause`` says *why the mailing stopped*, and so which final state the deals reach:
+    somebody who asked to stop is `unsubscribed`, an address the receiver says is dead is
+    `undeliverable` (`emails/delivery_policy.stop_mailing`).
 
     Idempotent, and the first suppression wins. Re-suppressing keeps the original
-    timestamp and reason, since when somebody *first* asked is the fact worth having.
+    timestamp, cause and reason, since when somebody *first* asked is the fact worth having.
     """
     email = normalize(address)
     if not email:
         return 0
 
-    _, created = Suppression.objects.get_or_create(email=email, defaults={"reason": reason})
+    _, created = Suppression.objects.get_or_create(email=email, defaults={"reason": reason, "cause": cause})
     # ``iexact``, because the address on a lead is whatever its producer wrote. Ingest
     # normalises on the way in, but the duty is to the person, not to a casing, and a
     # row that arrived by any other route must not slip through.
     #
     # Nothing here can overwrite a verdict somebody else reached: a deal that has one
-    # is `COMPLETED`, and only the open ones are taken. Each is ended by its own move,
-    # so the deal machine's log says which suppression ended it.
-    ended = _end_open_deals(email, outcome, leaving)
+    # is over, and only the open ones are taken. Each is ended by its own move, on the
+    # condition that reads the row above (`leads/lifecycle.py`).
+    ended = _end_open_deals(email, leaving)
     logger.info(
         "suppressed %s (%s) — %d open deal(s) ended",
         email, reason or "no reason given", ended,
@@ -83,8 +88,8 @@ def suppress_email(
     return ended
 
 
-def _end_open_deals(email: str, outcome: str, leaving) -> int:
-    """Fire each open deal of *email*, whose state's handler ends it with *outcome*. Returns how many ended.
+def _end_open_deals(email: str, leaving) -> int:
+    """Fire each open deal of *email*, which its suppression ends. Returns how many ended.
 
     A deal whose sequence folder this run cannot find is left open and said so: the
     address is on the list, so nothing can be sent to it, and the deal is ended by the
@@ -98,7 +103,6 @@ def _end_open_deals(email: str, outcome: str, leaving) -> int:
     if isinstance(leaving, Deal):
         open_deals = open_deals.exclude(pk=leaving.pk)
     for deal in open_deals:
-        deal.outcome = outcome
         try:
             move = machine_of(deal).fire(deal.pk, entity=deal)
         except SequenceError as error:

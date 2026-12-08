@@ -14,8 +14,10 @@ from django.utils import timezone
 from openoutsend.core.sequences import SequenceError
 from openoutsend.leads.ingest import ingest
 from openoutsend.leads.lifecycle import machine_of
-from openoutsend.leads.models import Deal, Lead, Outcome
-from openoutsend.leads.states import COMPLETED, CLOSING, awaiting, sending
+from openoutsend.leads.models import Deal, Lead, Suppression
+from openoutsend.leads.states import (
+    CLOSING, COMPLETED, CONVERTED, NOT_INTERESTED, STOPPED, UNDELIVERABLE, UNSUBSCRIBED, awaiting, sending,
+)
 from openoutsend.leads.suppression import suppress_email
 from openoutsend.tests.factories import put_in_state, sequence_folder
 
@@ -102,13 +104,11 @@ def test_each_deal_is_started_in_its_own_sequences_machine(relaunch):
 
 def test_a_new_sequence_does_not_reopen_a_finished_deal_in_another(relaunch):
     ingest(stream(record()))
-    put_in_state(Deal.objects.get(), COMPLETED)
-    Deal.objects.update(outcome=Outcome.NOT_INTERESTED)
+    put_in_state(Deal.objects.get(), NOT_INTERESTED)
 
     ingest(stream(record()), sequence=relaunch)
 
-    finished = Deal.objects.get(sequence="cold")
-    assert (finished.state, finished.outcome) == (COMPLETED, Outcome.NOT_INTERESTED)
+    assert Deal.objects.get(sequence="cold").state == NOT_INTERESTED
     assert Deal.objects.get(sequence=relaunch).state == awaiting(0)
 
 
@@ -254,9 +254,9 @@ def test_a_line_arriving_with_stop_ends_its_deal_stopped():
 
     deal = Deal.objects.get()
     assert (result.stored, result.suppressed) == (1, 0)
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.STOPPED)
+    assert deal.state == STOPPED
     assert [(m.from_state, m.to_state) for m in machine_of(deal).history(deal.pk)] == \
-        [(None, "awaiting_E0"), ("awaiting_E0", "completed")]
+        [(None, "awaiting_E0"), ("awaiting_E0", "stopped")]
 
 
 @pytest.mark.parametrize("state", [awaiting(0), sending(0), CLOSING])
@@ -268,8 +268,8 @@ def test_a_re_ingest_with_stop_ends_an_open_deal_wherever_it_is(state):
 
     deal = Deal.objects.get()
     move = machine_of(deal).history(deal.pk)[-1]
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.STOPPED)
-    assert (move.decided_by, move.from_state, move.to_state) == ("code", state, "completed")
+    assert deal.state == STOPPED
+    assert (move.decided_by, move.from_state, move.to_state) == ("code", state, "stopped")
 
 
 def test_stop_ends_the_deal_of_the_sequence_it_was_piped_into_and_no_other(relaunch):
@@ -279,8 +279,7 @@ def test_stop_ends_the_deal_of_the_sequence_it_was_piped_into_and_no_other(relau
     ingest(stream(record(stop=True)), sequence=relaunch)
 
     stopped, other = Deal.objects.get(sequence=relaunch), Deal.objects.get(sequence="cold")
-    assert (stopped.state, stopped.outcome) == (COMPLETED, Outcome.STOPPED)
-    assert (other.state, other.outcome) == (awaiting(0), "")
+    assert (stopped.state, other.state) == (STOPPED, awaiting(0))
 
 
 def test_a_stopped_deal_is_not_ended_twice_and_a_later_line_does_not_reopen_it():
@@ -289,19 +288,18 @@ def test_a_stopped_deal_is_not_ended_twice_and_a_later_line_does_not_reopen_it()
     ingest(stream(record(stop=False)))
 
     deal = Deal.objects.get()
-    assert (deal.state, deal.outcome, deal.stop) == (COMPLETED, Outcome.STOPPED, False)
+    assert (deal.state, deal.stop) == (STOPPED, False)
     assert len(machine_of(deal).history(deal.pk)) == 2
 
 
-def test_stop_does_not_change_how_a_finished_deal_ended():
+@pytest.mark.parametrize("ending", [CONVERTED, COMPLETED])
+def test_stop_does_not_change_how_a_finished_deal_ended(ending):
     ingest(stream(record()))
-    put_in_state(Deal.objects.get(), COMPLETED)
-    Deal.objects.update(outcome=Outcome.CONVERTED)
+    put_in_state(Deal.objects.get(), ending)
 
     ingest(stream(record(stop=True)))
 
-    deal = Deal.objects.get()
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.CONVERTED)
+    assert Deal.objects.get().state == ending
 
 
 def test_a_suppressed_line_piped_with_stop_still_ends_unsubscribed():
@@ -311,7 +309,7 @@ def test_a_suppressed_line_piped_with_stop_still_ends_unsubscribed():
 
     deal = Deal.objects.get()
     assert result.suppressed == 1
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNSUBSCRIBED)
+    assert deal.state == UNSUBSCRIBED
 
 
 @pytest.mark.parametrize("bad", [{"start_at": "next tuesday"}, {"start_at": 5}, {"stop": "yes"}])
@@ -365,9 +363,17 @@ def test_a_suppressed_address_arrives_unsendable():
 
     assert (result.stored, result.suppressed) == (1, 1)
     deal = Deal.objects.get()
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNSUBSCRIBED)
+    assert deal.state == UNSUBSCRIBED
     assert [(m.from_state, m.to_state) for m in machine_of(deal).history(deal.pk)] == \
-        [(None, "awaiting_E0"), ("awaiting_E0", "completed")]
+        [(None, "awaiting_E0"), ("awaiting_E0", "unsubscribed")]
+
+
+def test_an_address_known_dead_arrives_undeliverable():
+    suppress_email("anna@example.com", reason="undeliverable (5.1.1)", cause=Suppression.Cause.UNDELIVERABLE)
+
+    ingest(stream(record()))
+
+    assert Deal.objects.get().state == UNDELIVERABLE
 
 
 def test_an_opt_out_follows_the_lead_into_a_new_sequence(relaunch):
@@ -378,17 +384,17 @@ def test_an_opt_out_follows_the_lead_into_a_new_sequence(relaunch):
 
     assert result.suppressed == 1
     followed = Deal.objects.get(sequence=relaunch)
-    assert (followed.state, followed.outcome) == (COMPLETED, Outcome.UNSUBSCRIBED)
+    assert followed.state == UNSUBSCRIBED
 
 
 def test_a_re_ingest_never_resurrects_an_opt_out():
     ingest(stream(record()))
     suppress_email("anna@example.com", reason="asked to stop")
-    assert Deal.objects.get().outcome == Outcome.UNSUBSCRIBED
+    assert Deal.objects.get().state == UNSUBSCRIBED
 
     ingest(stream(record()))
 
-    assert Deal.objects.get().outcome == Outcome.UNSUBSCRIBED
+    assert Deal.objects.get().state == UNSUBSCRIBED
 
 
 def test_an_address_that_changes_into_a_suppressed_one_is_caught():
@@ -400,7 +406,7 @@ def test_an_address_that_changes_into_a_suppressed_one_is_caught():
     ingest(stream(record(email="anna@acme.io")))
 
     deal = Deal.objects.get()
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNSUBSCRIBED)
+    assert deal.state == UNSUBSCRIBED
 
 
 def test_an_opt_out_ends_the_conversation_it_was_in():
@@ -411,7 +417,7 @@ def test_an_opt_out_ends_the_conversation_it_was_in():
     suppress_email("Anna@Example.com  ", reason="worded unsubscribe")
 
     deal.refresh_from_db()
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNSUBSCRIBED)
+    assert deal.state == UNSUBSCRIBED
 
 
 # ── A resend install ──────────────────────────────────────────────
@@ -442,7 +448,7 @@ def test_a_stop_line_needs_no_link(monkeypatch):
 
     deal = Deal.objects.get()
     assert result.stored == 1
-    assert (deal.stop, deal.state, deal.outcome) == (True, COMPLETED, Outcome.STOPPED)
+    assert (deal.stop, deal.state) == (True, STOPPED)
 
 
 def test_a_mailbox_install_takes_a_line_without_a_link(monkeypatch):

@@ -18,8 +18,11 @@ from openoutsend.core.agents.outreach import Email
 from openoutsend.core.sequences import COLD
 from openoutsend.emails.models import DeliveryEvent, Direction, Mailbox, Message, Thread
 from openoutsend.emails.steps.send import send_step as really_send
-from openoutsend.leads.models import Deal, Outcome, Suppression
-from openoutsend.leads.states import COMPLETED, CLOSING, awaiting, machine_name, sending
+from openoutsend.leads.models import Deal, Suppression
+from openoutsend.leads.states import (
+    CLOSING, COMPLETED, CONVERTED, MISSED, NOT_INTERESTED, SENT, STOPPED, UNDELIVERABLE, UNRESPONSIVE, UNSUBSCRIBED,
+    awaiting, machine_name, sending,
+)
 from openoutsend.send_pass import _what_is_holding, run_send_pass
 from openoutsend.tests.emails import maillog
 from openoutsend.tests.factories import DealFactory, LeadFactory, put_in_state
@@ -163,13 +166,13 @@ def test_an_install_holding_no_conversations_ends_the_deal_with_its_last_send(st
 
     deal.refresh_from_db()
     assert result.opened == 1
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.SENT)
+    assert deal.state == SENT
 
 
 def test_a_reply_to_a_broadcast_is_stored_and_nobody_answers_it(steps, monkeypatch):
     monkeypatch.setenv("OUTSEND_CONVERSATIONS", "off")
     box = maillog.mailbox()
-    deal = _in_thread(box, COMPLETED)
+    deal = _in_thread(box, SENT)
     reply = maillog.inbound(box, thread=deal.thread, sender=deal.lead.email)
 
     result = run_send_pass()
@@ -177,6 +180,21 @@ def test_a_reply_to_a_broadcast_is_stored_and_nobody_answers_it(steps, monkeypat
     assert (result.answered, result.ended, result.failed) == (0, 0, 0)
     assert not steps.turn.called
     assert deal.thread.messages.order_by("pk").last() == reply
+
+
+@pytest.mark.parametrize("state", [COMPLETED, CONVERTED])
+def test_a_deal_that_ended_in_a_state_its_machine_lacks_costs_the_pass_nothing(steps, monkeypatch, state):
+    """One ended before 3.0, or while the install still answered replies."""
+    monkeypatch.setenv("OUTSEND_CONVERSATIONS", "off")
+    box = maillog.mailbox()
+    ended = _in_thread(box, state)
+    waiting = _waiting()
+
+    with _free(box):
+        result = run_send_pass()
+
+    assert (result.opened, result.failed) == (1, 0)
+    assert (ended.state, waiting.state) == (state, SENT)
 
 
 def test_a_wait_that_ran_out_rests_as_due_when_no_box_is_free(steps):
@@ -202,7 +220,7 @@ def test_a_deal_stopped_since_the_last_pass_is_ended_and_not_written_to(steps):
     deal.refresh_from_db()
     steps.send.assert_not_called()
     assert (result.opened, result.failed) == (0, 0)
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.STOPPED)
+    assert deal.state == STOPPED
 
 
 def test_a_deal_whose_address_is_suppressed_is_ended_and_not_written_to(steps):
@@ -215,7 +233,7 @@ def test_a_deal_whose_address_is_suppressed_is_ended_and_not_written_to(steps):
 
     deal.refresh_from_db()
     steps.send.assert_not_called()
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNSUBSCRIBED)
+    assert deal.state == UNSUBSCRIBED
 
 
 def test_a_deal_that_arrived_with_every_step_past_its_grace_is_closed_and_counted(steps):
@@ -228,7 +246,7 @@ def test_a_deal_that_arrived_with_every_step_past_its_grace_is_closed_and_counte
     deal.refresh_from_db()
     steps.send.assert_not_called()
     assert result.missed == 1
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.MISSED)
+    assert deal.state == MISSED
 
 
 # ── Conversing ────────────────────────────────────────────────────
@@ -248,17 +266,16 @@ def test_every_thread_that_replied_is_answered(steps):
     assert first.state == CLOSING
 
 
-def test_a_turn_that_ends_the_conversation_is_saved_with_its_outcome(steps):
+def test_a_turn_that_ends_the_conversation_is_counted_and_sends_nothing(steps):
     box = maillog.mailbox()
     deal = _replied(box)
-    steps.turn.side_effect = lambda turn, prompt, entity, schema: schema.model_validate(
-        {"to": COMPLETED, "outcome": "not_interested"})
+    steps.turn.side_effect = lambda turn, prompt, entity, schema: schema.model_validate({"to": NOT_INTERESTED})
 
     result = run_send_pass()
 
     deal.refresh_from_db()
     assert (result.answered, result.ended) == (0, 1)
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.NOT_INTERESTED)
+    assert deal.state == NOT_INTERESTED
     steps.deliver.assert_not_called()
 
 
@@ -284,7 +301,7 @@ def test_a_conversation_gone_quiet_is_closed_and_counted(steps):
 
     deal.refresh_from_db()
     assert result.gave_up == 1
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNRESPONSIVE)
+    assert deal.state == UNRESPONSIVE
     assert steps.order == ["read", "measure"]
 
 
@@ -411,7 +428,7 @@ def test_a_refused_send_keeps_its_row_and_failure_through_the_rollback(steps):
     row = Message.objects.get()
     assert (result.undeliverable, result.failed) == (1, 0)
     assert row.delivery_events.get().status != DeliveryEvent.Status.ACCEPTED
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNDELIVERABLE)
+    assert deal.state == UNDELIVERABLE
 
 
 def test_an_undeliverable_address_does_not_stop_the_openers_behind_it(steps):
@@ -430,7 +447,7 @@ def test_an_undeliverable_address_does_not_stop_the_openers_behind_it(steps):
     alive.refresh_from_db()
     assert (result.opened, result.undeliverable, result.failed) == (1, 1, 0)
     assert result.ok
-    assert (dead.state, dead.outcome) == (COMPLETED, Outcome.UNDELIVERABLE)
+    assert dead.state == UNDELIVERABLE
     assert alive.state == CLOSING
 
 

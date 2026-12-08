@@ -40,4 +40,4 @@ A step file (`core/sequences.py`) is rendered before the model reads it, with th
 
 ## Output
 
-A step returns an `Email{subject?, message}` (`core/agents/outreach.py`): `subject` is required on an opener whose file has no `Subject:` line, and unused otherwise. The turn that answers a reply returns a `DealTurn{to, message?, stop?, outcome?}` (`leads/conversing.py`): `message` when it answers and the deal stays where it is, `stop` when they asked to be left alone, `outcome` when it ends the deal. Neither says when to speak next: nothing is scheduled by the model.
+A step returns an `Email{subject?, message}` (`core/agents/outreach.py`): `subject` is required on an opener whose file has no `Subject:` line, and unused otherwise. The turn that answers a reply returns a `Turn{to, message?}` (`machines/handlers.py`): `message` when it answers and the deal stays where it is, `to` alone when it ends the deal. Neither says when to speak next: nothing is scheduled by the model.

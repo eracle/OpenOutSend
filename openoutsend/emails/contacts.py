@@ -31,6 +31,8 @@ from __future__ import annotations
 
 from email.utils import parseaddr
 
+from django.utils import timezone
+
 from openoutsend.core.config import current
 from openoutsend.emails.models import Contact, Direction, Kind, Message
 from openoutsend.emails.models.maillog import TURN_KINDS
@@ -73,28 +75,43 @@ def timeline(address: str) -> list[Message]:
 
 def owed_an_answer(address: str) -> Message | None:
     """The message of theirs the person at *address* is still owed an answer to, if any:
-    their newest turn in the timeline with no answer of ours after it.
+    their newest turn in the timeline, not closed, with no answer of ours after it.
 
     This is what the guard on every automated send reads, across the product's machines:
     nobody owed an answer gets a follow-up, a step or a one-off.
     """
-    unanswered = None
-    for turn in timeline(address):
+    return unanswered(timeline(address))
+
+
+def unanswered(turns) -> Message | None:
+    """The newest of their messages among *turns*, oldest first, unless it was closed or
+    an answer of ours follows it."""
+    waiting = None
+    for turn in turns:
         if not turn.is_outbound:
-            unanswered = turn
-        elif unanswered is not None and is_an_answer(turn):
-            unanswered = None
-    return unanswered
+            waiting = turn if turn.closed_at is None else None
+        elif waiting is not None and is_an_answer(turn):
+            waiting = None
+    return waiting
 
 
 def is_an_answer(ours: Message) -> bool:
     """Whether a send of ours answers what they wrote before it.
 
     A step of a sequence (a send that records its ``step``) does not: it was going on
-    its day whoever wrote. Neither does a send the receiver refused at the door, whose
-    row records an attempt nobody received.
+    its day whoever wrote. Neither does an email that opens its own thread, which is
+    about something else, nor a send the receiver refused at the door, whose row records
+    an attempt nobody received.
     """
-    return ours.step is None and not ours.never_left
+    return ours.step is None and not ours.opens_its_thread and not ours.never_left
+
+
+def close(message: Message) -> None:
+    """Settle *message* of theirs with no answer: nobody is owed one for it, and no model
+    is asked about it. One already closed keeps its time."""
+    if message.closed_at is None:
+        message.closed_at = timezone.now()
+        message.save(update_fields=["closed_at"])
 
 
 def owed_addresses() -> set[str]:

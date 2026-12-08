@@ -9,8 +9,7 @@ from django.utils import timezone
 
 from openoutsend.core.sending_window import operator_timezone
 from openoutsend.emails.models import Kind, Thread
-from openoutsend.leads.models import Outcome
-from openoutsend.leads.states import COMPLETED, CLOSING, awaiting, machine_name, sending
+from openoutsend.leads.states import CLOSING, COMPLETED, ENDED, NOT_INTERESTED, awaiting, machine_name, sending
 from openoutsend.planner import (
     conversations_waiting,
     due_deals,
@@ -80,7 +79,7 @@ def test_due_deals_skips_rows_with_no_address():
     assert due_deals() == []
 
 
-@pytest.mark.parametrize("state", [awaiting(0), CLOSING, COMPLETED])
+@pytest.mark.parametrize("state", [awaiting(0), CLOSING, *sorted(ENDED)])
 def test_due_deals_skips_every_state_but_a_sending_one(state):
     """Suppression needs no filter of its own — an opt-out ends the deal instead."""
     DealFactory(lead=LeadFactory(email="lead@acme.com"), state=state)
@@ -100,7 +99,8 @@ def test_waiting_to_open_is_every_open_deal_not_yet_written_to(two_steps):
     not_yet_due = DealFactory(lead=LeadFactory(email="later@acme.com"))
     due = _due()
     _due(email="")
-    DealFactory(lead=LeadFactory(email="done@acme.com"), state=COMPLETED)
+    DealFactory(lead=LeadFactory(email="done@acme.com"), state=NOT_INTERESTED)
+    DealFactory(lead=LeadFactory(email="before@acme.com"), state=COMPLETED)
     _in_thread(maillog.mailbox(), two_steps, sending(1), email="written@acme.com")
 
     assert set(waiting_to_open()) == {not_yet_due, due}
@@ -155,7 +155,7 @@ def test_conversations_waiting_ignores_what_nobody_said(kind):
 
 def test_conversations_waiting_drops_a_finished_conversation():
     box = maillog.mailbox()
-    deal = _conversing(box, state=COMPLETED, outcome=Outcome.NOT_INTERESTED)
+    deal = _conversing(box, state=NOT_INTERESTED)
     maillog.inbound(box, thread=deal.thread)
 
     assert conversations_waiting() == []

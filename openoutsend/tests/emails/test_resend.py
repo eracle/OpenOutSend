@@ -19,8 +19,7 @@ from openoutsend.emails.delivery_policy import Response, classify
 from openoutsend.emails.models import DeliveryEvent, Message, Thread, Transport
 from openoutsend.emails.sender import OPT_OUT_LINE, Refused, send_email
 from openoutsend.errors import OutsendError
-from openoutsend.leads.models import Outcome
-from openoutsend.leads.states import COMPLETED, CLOSING, machine_name, sending
+from openoutsend.leads.states import CLOSING, UNDELIVERABLE, UNSUBSCRIBED, machine_name, sending
 from openoutsend.leads.suppression import is_suppressed
 from openoutsend.tests.emails import maillog
 from openoutsend.tests.factories import DealFactory, LeadFactory
@@ -371,7 +370,7 @@ class TestPoll:
         assert row.delivery_events.filter(status=DeliveryEvent.Status.BOUNCED).exists()
         assert is_suppressed("lead@corp.com")
         deal.refresh_from_db()
-        assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNDELIVERABLE)
+        assert deal.state == UNDELIVERABLE
 
     def test_a_complaint_is_an_unsubscribe(self):
         box = _resend_box()
@@ -379,7 +378,7 @@ class TestPoll:
         self._poll(box, {"id": "em_1", "last_event": "complained"})
         assert row.delivery_events.filter(status=DeliveryEvent.Status.COMPLAINED).exists()
         deal.refresh_from_db()
-        assert deal.outcome == Outcome.UNSUBSCRIBED
+        assert deal.state == UNSUBSCRIBED
 
     def test_a_delivery_records_nothing(self):
         box = _resend_box()

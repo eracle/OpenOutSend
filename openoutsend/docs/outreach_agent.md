@@ -3,7 +3,7 @@
 The model is asked for two things, and they are two different calls:
 
 - **The words of a step.** A step written from a prompt (`.prompt.j2`) is one call that returns an email and nothing else. It decides nothing.
-- **One turn when they write.** In an install that answers replies (`OUTSEND_CONVERSATIONS=on`), a reply is answered by a turn in whatever state the deal rests: the model reads everything that passed with the lead and answers, ends the deal with a reason, or stops because they asked to be left alone.
+- **One turn when they write.** In an install that answers replies (`OUTSEND_CONVERSATIONS=on`), a reply is answered by a turn in whatever state the deal rests: the model reads everything that passed with the lead and answers, or moves the deal to the final state that says how it ended.
 
 In cold outreach both are doing **Mom Test research, not selling**: the goal of a thread is a candid answer about how the lead works today, not a booked meeting.
 
@@ -12,7 +12,7 @@ In cold outreach both are doing **Mom Test research, not selling**: the goal of 
 ## Flow
 
 ```
-awaiting_E<k>  ── the step's day comes ──▶  sending_E<k>  ── a box is free ──▶  awaiting_E<k+1> … closing ── silence ──▶ completed
+awaiting_E<k>  ── the step's day comes ──▶  sending_E<k>  ── a box is free ──▶  awaiting_E<k+1> … closing ── silence ──▶ unresponsive
                                                  │
                                     send_step(deal, step, plan)
                                       ← emails/steps/send.py
@@ -26,10 +26,9 @@ awaiting_E<k>  ── the step's day comes ──▶  sending_E<k>  ── a box
 
   in any of those states, a message of theirs waits ──▶ a turn, ahead of the state's own handler
                                                           ← machines/handlers.py (Reply), leads/conversing.py
-                          the model reads everything that passed and the folder's reply.j2, returns a DealTurn
+                          the model reads everything that passed and the folder's reply.j2, returns a Turn
                             to=<the state> + message: sent, the deal stays
-                            stop: nothing sent, the address suppressed
-                            to=completed + outcome: nothing sent
+                            to=<an ending>: nothing sent; unsubscribed also suppresses the address
 
   emails/mail_pass.py:run_mail_pass — on its own interval: sync mirrors each box into
   the mail log, classify reads the stored bytes, project acts on the reading.
@@ -37,12 +36,12 @@ awaiting_E<k>  ── the step's day comes ──▶  sending_E<k>  ── a box
 
 `send_pass.py` runs out the waits, takes a turn for every deal with a message waiting, then sends the due steps as one queue, longest due first (`planner.sends_due`). An answer is exempt from the daily cap, the spacing and the sending window. Every step shares one budget, except that a Resend box's daily cap is spent per sequence. The turns are taken in that one part of the pass (`leads/conversing.replies_held` holds them everywhere else), so moving the waits and sending the steps never calls the model for a reply.
 
-**A reply holds the steps until it is answered.** Nobody with a message of theirs about the product unanswered, in any sequence or machine, is sent a step (`emails/contacts.owed_an_answer`). Once answered, the deal goes on: an answer is a move, so the next step falls due its days after it. A step sent as written (`.txt.j2`) is skipped for a lead who has written in the deal's thread, and a step written from a prompt still goes. The opt-out in the footer's own word (`stop`) is honoured by code when the mail pass reads it (`emails/project.py`); any other wording is the turn's `stop`.
+**A reply holds the steps until it is answered.** Nobody with a message of theirs about the product unanswered, in any sequence or machine, is sent a step (`emails/contacts.owed_an_answer`). Once answered, the deal goes on: an answer is a move, so the next step falls due its days after it. A step sent as written (`.txt.j2`) is skipped for a lead who has written in the deal's thread, and a step written from a prompt still goes. The opt-out in the footer's own word (`stop`) is honoured by code when the mail pass reads it (`emails/project.py`); any other wording is read by the turn, which chooses `unsubscribed`.
 
 ## The prompts
 
 - **A sequence step**: a step file (`core/sequences.py`). A `.txt.j2` step never reaches the model: it is sent as written. Cold's only step is `sequences/cold/0-opener.prompt.j2`, which asks for one question, no link and no meeting request, and draws the move from the prompt-line pool with `{{ prompt_line }}`.
-- **A reply's turn**: the folder's own `reply[-<days>d].j2`, rendered with the deal's fields. A folder without one gets the built-in `core/templates/prompts/deal_reply.j2`, which says when a deal ends and with which outcome. `<days>d` is how many business days of silence close the deal after its last step; without it, `CONVERSATION_CLOSES_AFTER_BUSINESS_DAYS`.
+- **A reply's turn**: the folder's own `reply[-<days>d].j2`, rendered with the deal's fields. A folder without one gets the built-in `core/templates/prompts/deal_reply.j2`. When to choose each ending is in neither: it is the description of that final state (`leads/lifecycle.ENDINGS`), which the model is shown beside the choice. `<days>d` is how many business days of silence close the deal after its last step; without it, `CONVERSATION_CLOSES_AFTER_BUSINESS_DAYS`.
 
 **The rules live in the prompts.** Both are written inside the frame, the system prompt of every call, which carries the rules every message shares: the Mom Test strategy (one question about something that happened, the product only when they ask), saying only what is true, and how a message reads (short, as on LinkedIn, with something only this person could get, or nothing). Keep them few: a small model given many rules follows none of them well. What one message is for sits in its own prompt. There is no validation of content after the fact and no retry; a draft is sent as written.
 
@@ -65,15 +64,15 @@ user        the prompt for this message
 
 **A step**: `write_email` makes one structured call returning an `Email` (`subject`, `message`). The email that opens a thread goes under its file's `Subject:` line, or under the subject the model writes when the file has none; a later one goes under the thread's.
 
-**A turn**: a `DealTurn`, logged whole with its move.
+**A turn**: a `Turn`, logged whole with its move.
 
 | `to` | Carries | Effect |
 |---|---|---|
 | the deal's state | `message` | The message is sent in the thread (`References` = every Message-ID in it, `In-Reply-To` = the last), and the turn is logged as a move from the state to itself. |
-| the deal's state, or `completed` | `stop` | Nothing is sent. The address goes on the account-wide list, which ends the lead's other open deals, and the deal ends `unsubscribed`: by the turn's move, or by its state's handler the next time it runs. |
-| `completed` | `outcome` | Nothing is sent. The deal is closed with that outcome. |
+| `converted`, `not_interested`, `wrong_fit`, `no_budget`, `has_solution`, `bad_timing`, `unresponsive` | nothing | Nothing is sent. The deal is over, and their message is closed (`Message.closed_at`): nobody is owed an answer to it. |
+| `unsubscribed` | nothing | The same, and the address goes on the account-wide list, which ends the lead's other open deals. |
 
-Each logged turn names the message of theirs it is about (`answering`).
+Each logged turn names the message of theirs it is about (`answering`), and no turn is taken on that message again.
 
 A session can take a turn in the model's place, with no model key: `outsend send --agent-draft` hands the reply over, and `agfsm fire deal-<sequence>:<id> --agent` then `--answer` does the same for one deal. Its message is sent the same way, and the move is logged as decided by `agent`.
 

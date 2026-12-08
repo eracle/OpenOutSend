@@ -159,8 +159,8 @@ def _run_out_waits(result: PassResult, sequence: str | None) -> None:
 
     from openoutsend.core.sequences import named
     from openoutsend.leads.lifecycle import machine_for
-    from openoutsend.leads.models import Deal, Outcome
-    from openoutsend.leads.states import COMPLETED, WAITING
+    from openoutsend.leads.models import Deal
+    from openoutsend.leads.states import MISSED, UNRESPONSIVE, WAITING
 
     open_sequences = (_scoped(Deal.objects.open(), sequence)
                       .values_list("sequence", flat=True).distinct())
@@ -172,9 +172,9 @@ def _run_out_waits(result: PassResult, sequence: str | None) -> None:
             for entity, failure in error.failures.items():
                 logger.error("deal %s of %s could not be moved: %s", entity, name, failure)
             result.failed += len(error.failures)
-        closed = Deal.objects.filter(pk__in=[move.entity for move in moves if move.to_state == COMPLETED])
-        result.missed += closed.filter(outcome=Outcome.MISSED).count()
-        result.gave_up += closed.filter(outcome=Outcome.UNRESPONSIVE).count()
+        reached = [move.to_state for move in moves]
+        result.missed += reached.count(MISSED)
+        result.gave_up += reached.count(UNRESPONSIVE)
 
 
 # ── The conversations ─────────────────────────────────────────────
@@ -210,8 +210,8 @@ def _converse(result: PassResult, agent_draft: AgentDraft, sequence: str | None)
 
 
 def _count_turn(result: PassResult, move) -> None:
-    """Count a reply turn: an answer, which stays and sends, or an end (a stop included)."""
-    if move.from_state == move.to_state and not (move.decision or {}).get("stop"):
+    """Count a reply turn: an answer, which stays and sends, or an end."""
+    if move.from_state == move.to_state:
         result.answered += 1
     else:
         result.ended += 1

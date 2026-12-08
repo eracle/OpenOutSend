@@ -40,8 +40,8 @@ from openoutsend.emails.sender import (
 from openoutsend.emails.steps.send import Plan, send_step
 from openoutsend.errors import OutsendError
 from openoutsend.leads.lifecycle import machine_of
-from openoutsend.leads.models import Outcome, Suppression
-from openoutsend.leads.states import COMPLETED, CLOSING, awaiting, machine_name, sending
+from openoutsend.leads.models import Suppression
+from openoutsend.leads.states import CLOSING, NOT_INTERESTED, UNSUBSCRIBED, awaiting, machine_name, sending
 from openoutsend.leads.suppression import suppress_email
 from openoutsend.tests.emails import maillog
 from openoutsend.tests.emails.fake_imap import RECEIVED_AT, FakeIMAP, message
@@ -134,7 +134,7 @@ class TestAliasOptOut:
 
         deal.refresh_from_db()
         assert suppressed(lead)
-        assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNSUBSCRIBED)
+        assert deal.state == UNSUBSCRIBED
 
     def test_ordinary_inbox_mail_is_left_alone(self):
         lead = LeadFactory(email="p@corp.com")
@@ -171,7 +171,7 @@ class TestAliasOptOut:
         assert _read(box, fake) == 0     # already stored, already honoured
 
         deal.refresh_from_db()
-        assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNSUBSCRIBED)
+        assert deal.state == UNSUBSCRIBED
         assert Suppression.objects.count() == 1
 
     def test_an_unreachable_box_keeps_its_coverage(self):
@@ -231,7 +231,7 @@ def _model_turn(answer=None):
     conversation ends ``not_interested``.
     """
     def end_it(entity, schema):
-        return schema(to=COMPLETED, outcome="not_interested")
+        return schema(to=NOT_INTERESTED)
 
     answer = answer or end_it
     return patch("openoutsend.machines.handlers.ModelTurn.ask",
@@ -255,7 +255,7 @@ class TestTheOptOutWordInAPass:
         assert _read(box, FakeIMAP([_reply("Stop")])) == 1
 
         deal.refresh_from_db()
-        assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNSUBSCRIBED)
+        assert deal.state == UNSUBSCRIBED
 
     def test_no_model_is_asked_and_nothing_is_sent(self, site_config):
         """The whole pass, with the deal in its conversation: the reply is never a turn."""
@@ -275,7 +275,7 @@ class TestTheOptOutWordInAPass:
         deliver.assert_not_called()
         assert (result.answered, result.ended, result.failed) == (0, 0, 0)
         deal.refresh_from_db()
-        assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNSUBSCRIBED)
+        assert deal.state == UNSUBSCRIBED
 
     def test_its_letters_inside_another_word_reach_the_conversation_instead(self, site_config):
         from openoutsend.send_pass import run_send_pass
@@ -292,7 +292,7 @@ class TestTheOptOutWordInAPass:
         turn.assert_called_once()
         deal.refresh_from_db()
         assert not suppressed(deal.lead)
-        assert (deal.state, deal.outcome) == (COMPLETED, Outcome.NOT_INTERESTED)
+        assert deal.state == NOT_INTERESTED
 
 
 # ── Detection: the worded unsubscribe (the conversation) ──────────
@@ -313,7 +313,7 @@ def _take_turn(deal):
 class TestWordedUnsubscribe:
     """Any wording but the footer's own is read by the model, in the turn that answers a reply.
 
-    The turn's own move and the other outcomes are ``leads/test_conversing.py``'s."""
+    The turn's own move and the other endings are ``leads/test_conversing.py``'s."""
 
     def test_a_turn_that_stops_lists_the_address_and_closes_the_deal(self, site_config):
         from openoutsend.machines.handlers import STOP_REASON
@@ -321,19 +321,19 @@ class TestWordedUnsubscribe:
         deal = _in_conversation()
         elsewhere = DealFactory(lead=LeadFactory(email="P@Corp.com"))   # same person, another deal
 
-        with model_saying(to=COMPLETED, stop=True), \
+        with model_saying(to=UNSUBSCRIBED), \
              patch("openoutsend.emails.sender.send_email") as send:
             move = _take_turn(deal)
 
-        assert (move.decided_by, move.to_state) == ("llm:test:test", COMPLETED)
+        assert (move.decided_by, move.to_state) == ("llm:test:test", UNSUBSCRIBED)
         deal.refresh_from_db()
-        assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNSUBSCRIBED)
+        assert deal.state == UNSUBSCRIBED
         assert suppressed(deal.lead)
         assert Suppression.objects.get().reason == STOP_REASON
         # The request is honoured silently, and in every deal that would have emailed them.
         send.assert_not_called()
         elsewhere.refresh_from_db()
-        assert (elsewhere.state, elsewhere.outcome) == (COMPLETED, Outcome.UNSUBSCRIBED)
+        assert elsewhere.state == UNSUBSCRIBED
 
     def test_the_deal_closes_even_when_the_address_matches_nothing(self, site_config):
         """``suppress_email`` is keyed on the address, the move on the deal. A lead
@@ -343,11 +343,11 @@ class TestWordedUnsubscribe:
         deal.lead.email = ""
         deal.lead.save()
 
-        with model_saying(to=COMPLETED, stop=True):
-            assert _take_turn(deal).to_state == COMPLETED
+        with model_saying(to=UNSUBSCRIBED):
+            assert _take_turn(deal).to_state == UNSUBSCRIBED
 
         deal.refresh_from_db()
-        assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNSUBSCRIBED)
+        assert deal.state == UNSUBSCRIBED
 
 
 # ── Enforcement at the send call sites ───────────────────────────
@@ -380,7 +380,7 @@ class TestSendGuards:
 
         send.assert_not_called()
         deal.refresh_from_db()
-        assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNSUBSCRIBED)
+        assert deal.state == UNSUBSCRIBED
 
     def test_an_answer_is_not_sent_to_a_lead_suppressed_mid_run(self, site_config):
         deal = _in_conversation(body="Tell me more.")

@@ -15,6 +15,7 @@ from agentic_fsm import Decision, FinalState, InitialState, Machine, MachineErro
 from django.utils import timezone
 
 from openoutsend.core.sequences import SequenceError
+from openoutsend.emails import contacts
 from openoutsend.emails.models import Message, Thread
 from openoutsend.errors import OutsendError
 from openoutsend.leads.suppression import is_suppressed, suppress_email
@@ -59,12 +60,6 @@ class Asker(Person):
     @property
     def may_answer(self) -> bool:
         return self.entity.may_answer
-
-
-class PersonTurn(Turn):
-    """A turn that may leave their message for a person."""
-
-    for_a_person: bool = False
 
 
 def hold(request):
@@ -178,7 +173,7 @@ def they_wrote(thread, body="Italy, mostly.", **options) -> Message:
 
 def turn(theirs, **fields) -> dict:
     """A reply turn as its move logs it: every field, and the message of theirs it is about."""
-    return {"message": None, "stop": False, "answering": theirs.pk, **fields}
+    return {"message": None, "answering": theirs.pk, **fields}
 
 
 def sent() -> list[Message]:
@@ -965,7 +960,7 @@ def test_a_turn_is_offered_only_the_ends_of_its_states_on_reply_edges(requests, 
     brief = requests.brief(1)
 
     assert [value for value, _ in brief.choices] == ["held"]
-    assert "To end it" not in brief.instructions[0]
+    assert "another state" not in brief.instructions[0]
     with pytest.raises(TransitionError, match="doesn't validate"):
         requests.fire(1, answer={"to": "asking"})
 
@@ -985,11 +980,11 @@ def test_a_state_the_reply_leaves_takes_no_turn(make, box):
 def test_a_message_a_states_own_handler_read_is_never_the_models(table, tmp_path, box):
     class ReadIt(Decision):
         to: States
-        read: list[int]
+        answering: int
 
     def read_it(entity):
         theirs = running().incoming(entity)
-        return ReadIt(to=Intake.open, read=[theirs.pk]) if theirs else None
+        return ReadIt(to=Intake.open, answering=theirs.pk) if theirs else None
 
     class Intake(States):
         reading = InitialState("Its own handler reads what they write", handler=read_it)
@@ -1034,35 +1029,33 @@ def test_a_machine_with_no_reply_answers_nobody_and_holds_what_it_would_send(mak
 # ── Stop ──
 
 
-def test_a_turn_that_says_stop_suppresses_the_address_and_sends_nothing(requests):
+def test_choosing_the_state_that_suppresses_lists_the_address_and_sends_nothing(make):
+    requests = make(reply=Reply(suppresses="dropped"))
     reply = they_wrote(asked(requests), body="Leave me alone.")
 
-    with model_saying(to="reminding", stop=True):
+    with model_saying(to="dropped"):
         (move,) = requests.progress(1)
 
-    assert (move.from_state, move.to_state) == ("reminding", "reminding")
-    assert move.decision == turn(reply, to="reminding", stop=True)
+    assert (move.from_state, move.to_state) == ("reminding", "dropped")
+    assert move.decision == turn(reply, to="dropped")
     assert is_suppressed(ASKER)
-    assert requests.incoming(requests.load("1")) is None
-    with later(days=30):
-        assert requests.fire(1) is None
     assert len(sent()) == 1
 
 
-def test_a_stop_may_end_the_entity_where_its_state_has_the_edge(requests):
-    they_wrote(asked(requests), body="Leave me alone.")
+def test_no_other_state_suppresses(make):
+    requests = make(reply=Reply(suppresses="dropped"))
+    they_wrote(asked(requests))
 
-    move = requests.fire(1, answer={"to": "dropped", "stop": True})
+    requests.fire(1, answer="accepted")
 
-    assert move.to_state == "dropped"
-    assert is_suppressed(ASKER)
+    assert not is_suppressed(ASKER)
 
 
-def test_a_stop_read_in_one_machine_refuses_another_machines_send(requests, make):
-    other = make(name="other")
+def test_a_stop_read_in_one_machine_refuses_another_machines_send(make):
+    requests, other = make(reply=Reply(suppresses="dropped")), make(name="other")
     asked(other)
     they_wrote(asked(requests), body="Leave me alone.")
-    requests.fire(1, answer={"to": "reminding", "stop": True})
+    requests.fire(1, answer="dropped")
 
     with later(days=5):
         assert other.fire(1) is None
@@ -1072,54 +1065,165 @@ def test_a_stop_read_in_one_machine_refuses_another_machines_send(requests, make
     assert len(sent()) == 2
 
 
-# ── A reply left for a person ──
+# ── Handed to a person ──
+
+WHEN_A_PERSON = "A person has to answer them: choose it when they ask what it costs"
 
 
-def test_a_reply_is_left_for_a_person_only_where_the_schema_has_the_field(requests):
-    they_wrote(asked(requests))
+@pytest.fixture
+def desk(tmp_path, table):
+    """The request machine with a state a person answers in, left once nothing of theirs waits."""
+    folder = Folder(write_folder(tmp_path / "desk", FILES))
+    states = folder.states(
+        "Desk",
+        received=InitialState("Just arrived", handler=lambda request: running().states.asking),
+        with_a_person=State(WHEN_A_PERSON),
+        closing=State("A quiet week drops them", handler=Wait(rests=timedelta(days=5))),
+        dropped=FinalState("They never answered"),
+    )
 
-    assert "for_a_person" not in requests.brief(1).schema["properties"]
-    assert "for_a_person" not in requests.brief(1).instructions[0]
-    with pytest.raises(TransitionError, match="message is required"):
-        requests.fire(1, answer={"to": "reminding", "for_a_person": True})
+    def answered(request) -> bool:
+        return not running().owed_an_answer(request)
+
+    return MailMachine(
+        states,
+        [
+            (states.with_a_person, states.closing, answered),
+            (states.received, states.asking),
+            (states.asking, states.reminding),
+            (states.reminding, states.closing),
+            (states.closing, states.dropped),
+            ((states.reminding, states.closing), states.with_a_person, ON_REPLY),
+        ],
+        load=table.__getitem__, person=Asker, folder=folder, reply=Reply(hands_over="with_a_person"), name="desk",
+    )
 
 
-def test_a_reply_left_for_a_person_is_logged_and_not_asked_again(make):
-    requests = make(reply=Reply(schema=PersonTurn))
-    thread = asked(requests)
-    theirs = they_wrote(thread, body="What does it cost?")
+def handed_over(desk) -> Message:
+    """Request 1 in `with_a_person`, by the model's choice; returns the message it is about."""
+    desk.start(1)
+    desk.fire(1)
+    desk.fire(1)
+    theirs = they_wrote(Thread.objects.get(machine="desk", entity="1"), body="What does it cost?")
+    with model_saying(to="with_a_person"):
+        desk.fire(1)
+    return theirs
 
-    assert "set `for_a_person` to true" in requests.brief(1).instructions[0]
-    move = requests.fire(1, answer={"to": "reminding", "for_a_person": True})
 
-    assert move.decision == turn(theirs, to="reminding", for_a_person=True)
+def test_the_model_hands_them_over_by_choosing_the_state_its_description_names(desk):
+    theirs = handed_over(desk)
+
+    move = desk.history(1)[-1]
+    assert (move.from_state, move.to_state) == ("reminding", "with_a_person")
+    assert move.decision == turn(theirs, to="with_a_person")
     assert len(sent()) == 1
+
+
+def test_the_model_is_shown_when_to_hand_them_over(desk):
+    desk.start(1)
+    desk.fire(1)
+    desk.fire(1)
+    they_wrote(Thread.objects.get(machine="desk", entity="1"))
+
+    brief = desk.brief(1)
+
+    assert ("with_a_person", WHEN_A_PERSON) in brief.choices
+    assert "When the description of another state fits" in brief.instructions[0]
+    assert f"- with_a_person: {WHEN_A_PERSON}" in brief.schema["properties"]["to"]["description"]
+
+
+def test_they_wait_for_the_person_and_what_they_write_meanwhile_joins_the_first(desk):
+    theirs = handed_over(desk)
+
+    with later(days=30), patch("openoutsend.machines.handlers.ModelTurn.ask") as ask:
+        assert desk.fire(1) is None
+        they_wrote(theirs.thread, body="Hello?", sent_at=timezone.now())
+        assert desk.due() == []
+        assert desk.fire(1) is None
+
+    ask.assert_not_called()
+    assert desk.owed_an_answer(desk.load("1"))
+
+
+def test_the_persons_answer_lets_them_go_on_and_the_model_answers_them_again(desk):
+    theirs = handed_over(desk)
+    channel.answer(theirs, "Forty a month.")
+
+    assert desk.fire(1).to_state == "closing"
+
+    again = they_wrote(theirs.thread, body="And in Spain?")
+    assert desk.incoming(desk.load("1")) == again
+
+
+def test_a_message_the_person_closes_lets_them_go_on_and_is_never_the_models(desk):
+    theirs = handed_over(desk)
+
+    contacts.close(theirs)
+
+    assert desk.fire(1).to_state == "closing"
+    assert desk.incoming(desk.load("1")) is None
+
+
+# ── A message settled without an answer ──
+
+
+def test_a_turn_that_moves_them_on_closes_their_message(requests):
+    theirs = they_wrote(asked(requests))
+
+    requests.fire(1, answer="accepted")
+
+    theirs.refresh_from_db()
+    assert theirs.closed_at is not None
+    assert contacts.owed_an_answer(ASKER) is None
+
+
+def test_an_answer_closes_nothing(requests):
+    theirs = they_wrote(asked(requests))
+
+    requests.fire(1, answer={"to": "reminding", "message": "Which regions?"})
+
+    theirs.refresh_from_db()
+    assert theirs.closed_at is None
+
+
+def test_a_closed_message_holds_nothing_and_a_newer_one_is_owed_its_own_answer(requests):
+    thread = asked(requests)
+    theirs = they_wrote(thread, body="Thanks!")
+    contacts.close(theirs)
+    closed_at = theirs.closed_at
+    contacts.close(theirs)
+
+    assert theirs.closed_at == closed_at
     assert requests.incoming(requests.load("1")) is None
-    assert requests.due() == []
-    with pytest.raises(TransitionError, match="not now"):
-        requests.brief(1)
-
-    again = they_wrote(thread, body="And do you sell in Spain?")
-    assert requests.incoming(requests.load("1")) == again
-
-
-def test_nobody_whose_reply_waits_for_a_person_is_emailed_until_they_have_the_answer(make):
-    requests = make(reply=Reply(schema=PersonTurn))
-    theirs = they_wrote(asked(requests), body="What does it cost?")
-    requests.fire(1, answer={"to": "reminding", "for_a_person": True})
-
-    with later(days=30):
-        assert requests.fire(1) is None
-        channel.answer(theirs, "Forty a month.")
+    assert contacts.owed_addresses() == set()
+    with later(days=4, hours=1):
         assert requests.due() == ["1"]
 
+    newer = they_wrote(thread, body="One more thing.")
+    assert requests.incoming(requests.load("1")) == newer
+    assert contacts.owed_an_answer(ASKER) == newer
 
-def test_a_message_left_for_a_person_keeps_to_its_state(make):
-    requests = make(reply=Reply(schema=PersonTurn))
-    they_wrote(asked(requests))
 
-    with pytest.raises(TransitionError, match="`to` stays reminding"):
-        requests.fire(1, answer={"to": "dropped", "for_a_person": True})
+def test_an_email_that_opens_its_own_thread_answers_nothing(requests, box):
+    """A delivery sent while their question waits is not the answer to it."""
+    theirs = they_wrote(asked(requests), body="Is delivery included?")
+
+    delivery = channel.open_thread("request", "1", box, ASKER, "Your parcel", "It is on its way.")
+
+    assert not contacts.is_an_answer(delivery)
+    assert contacts.owed_an_answer(ASKER) == theirs
+    assert requests.incoming(requests.load("1")) == theirs
+
+    channel.answer(theirs, "It is.")
+    assert contacts.owed_an_answer(ASKER) is None
+
+
+def test_an_answer_in_a_thread_they_opened_is_one(box):
+    theirs = maillog.inbound(box, thread=Thread.objects.create(mailbox=box), sender=ASKER)
+
+    channel.answer(theirs, "Hello.")
+
+    assert contacts.owed_an_answer(ASKER) is None
 
 
 # ── The guard ──
@@ -1290,6 +1394,10 @@ def test_a_files_state_belongs_to_the_machines_own_folder(table, tmp_path):
 def test_a_reply_leaves_only_the_machines_states(make):
     with pytest.raises(MachineError, match="reply= names 'nowhere', which is not a state of Request"):
         make(reply=Reply(leaves=("nowhere",)))
+    with pytest.raises(MachineError, match="reply= names 'nowhere'"):
+        make(reply=Reply(suppresses="nowhere"))
+    with pytest.raises(MachineError, match="reply= names 'nowhere'"):
+        make(reply=Reply(hands_over="nowhere"))
 
 
 def test_every_state_that_takes_a_turn_has_a_file_to_answer_from(table, tmp_path):

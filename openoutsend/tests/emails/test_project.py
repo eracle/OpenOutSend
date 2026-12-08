@@ -14,8 +14,8 @@ from openoutsend.emails.classify import classify_pending
 from openoutsend.emails.models import DeliveryEvent, Kind, Message
 from openoutsend.emails.project import asks_to_stop, project_pending
 from openoutsend.emails.sync import mirror
-from openoutsend.leads.models import Deal, Outcome, Suppression
-from openoutsend.leads.states import COMPLETED, CLOSING
+from openoutsend.leads.models import Suppression
+from openoutsend.leads.states import CLOSING, UNDELIVERABLE, UNSUBSCRIBED
 from openoutsend.leads.suppression import is_suppressed
 from openoutsend.tests.emails import maillog
 from openoutsend.tests.emails.fake_imap import FakeIMAP, bounce, message
@@ -92,11 +92,8 @@ class TestUndeliverableAddresses:
         deal = self._bounced("5.1.1")
 
         assert is_suppressed("p@corp.com")
-        assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNDELIVERABLE)
-
-    def test_undeliverable_is_not_unsubscribed(self):
-        """Nobody asked for anything — the funnel must not say they did."""
-        assert self._bounced("5.1.1").outcome != Outcome.UNSUBSCRIBED
+        # Not `unsubscribed`: nobody asked for anything, and the funnel must not say they did.
+        assert deal.state == UNDELIVERABLE
 
     @pytest.mark.parametrize("status", ["5.7.1", "5.7.26"])
     def test_a_reputation_block_never_suppresses_the_recipient(self, status):
@@ -155,9 +152,7 @@ class TestOptOuts:
         assert is_suppressed("p@corp.com")
         for deal in (first, second):
             deal.refresh_from_db()
-            assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNSUBSCRIBED)
-        assert Deal.objects.exclude(outcome=Outcome.UNSUBSCRIBED).count() == 0
-
+            assert deal.state == UNSUBSCRIBED
 
 ROOT = "root@infra.com"
 STOPS = ["stop", "Stop", "STOP.", "please stop emailing me", "Not for us, thanks.\n\nStop"]
@@ -232,7 +227,7 @@ class TestTheOptOutWord:
         assert is_suppressed("p@corp.com")
         assert Suppression.objects.get().reason == 'replied "stop"'
         deal.refresh_from_db()
-        assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNSUBSCRIBED)
+        assert deal.state == UNSUBSCRIBED
 
     def test_it_ends_every_open_deal_of_the_address(self):
         box = _box()
@@ -243,7 +238,7 @@ class TestTheOptOutWord:
 
         for deal in (answered, other):
             deal.refresh_from_db()
-            assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNSUBSCRIBED)
+            assert deal.state == UNSUBSCRIBED
 
     @pytest.mark.parametrize("body", DOES_NOT_STOP)
     def test_a_reply_without_the_word_suppresses_nobody(self, body):
@@ -255,7 +250,7 @@ class TestTheOptOutWord:
         assert reply.kind == Kind.HUMAN_REPLY
         assert not is_suppressed("p@corp.com")
         deal.refresh_from_db()
-        assert (deal.state, deal.outcome) == (CLOSING, "")
+        assert deal.state == CLOSING
 
     def test_our_own_footer_quoted_back_is_not_the_word(self):
         """Every reply quotes the email it answers, and every email of ours carries the word."""

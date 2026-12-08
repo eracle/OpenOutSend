@@ -12,8 +12,7 @@ from openoutsend.emails.delivery_policy import (
     record_failure,
 )
 from openoutsend.emails.models import DeliveryEvent, Mailbox
-from openoutsend.leads.models import Outcome
-from openoutsend.leads.states import COMPLETED, CLOSING
+from openoutsend.leads.states import CLOSING, UNDELIVERABLE
 from openoutsend.leads.suppression import is_suppressed
 from openoutsend.planner import free_for_first_email
 from openoutsend.tests.emails import maillog
@@ -125,7 +124,7 @@ class TestRecordFailure:
 
         deal.refresh_from_db()
         assert is_suppressed("gone@corp.com")
-        assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNDELIVERABLE)
+        assert deal.state == UNDELIVERABLE
 
     def test_a_reputation_refusal_at_the_door_suppresses_nobody(self):
         send = maillog.outbound(_box(), to="fine@corp.com")

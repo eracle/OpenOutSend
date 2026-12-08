@@ -103,7 +103,7 @@ def _record(message, status: str, last_event: str) -> None:
     """
     from openoutsend.emails.delivery_policy import Response
     from openoutsend.emails.models import DeliveryEvent
-    from openoutsend.leads.models import Outcome
+    from openoutsend.leads.models import Suppression
     from openoutsend.leads.suppression import suppress_email
 
     bounced = status == DeliveryEvent.Status.BOUNCED
@@ -116,6 +116,6 @@ def _record(message, status: str, last_event: str) -> None:
     ended = suppress_email(
         message.to_address,
         reason=f"{last_event} (resend)",
-        outcome=Outcome.UNDELIVERABLE if bounced else Outcome.UNSUBSCRIBED,
+        cause=Suppression.Cause.UNDELIVERABLE if bounced else Suppression.Cause.UNSUBSCRIBED,
     )
     logger.warning("%s %s — %d open deal(s) ended", message.to_address, last_event, ended)

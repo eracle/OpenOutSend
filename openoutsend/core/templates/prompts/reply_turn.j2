@@ -1,15 +1,10 @@
 {# What a reply's turn decides (machines/handlers.py), after the frame. `state` is where they
-   are, `for_a_person` whether the machine lets a message be left for one, `ends` whether the
-   turn may move them. #}
+   are, `moves` whether the turn may move them to another state. #}
 ## Your move
 
 They wrote, and their newest message has no answer yet. Read the messages so far, then the instructions that come last, and decide the next move.
 
 - To answer, set `to` to `{{ state }}` and write `message`: a short message as described under How to Write, with no subject line and no signature. They stay where they are.
-- When they ask to be left alone, or answer with an insult, set `stop` to true and write no message. Nothing is sent, and nothing is ever sent to them again.
-{% if for_a_person %}
-- To leave their message for a person to answer, set `for_a_person` to true, keep `to` at `{{ state }}` and write no message. Nothing is sent to them until that person has answered.
-{% endif %}
-{% if ends %}
-- To end it, set `to` to one of the other states. Nothing is sent then.
+{% if moves %}
+- When the description of another state fits what they wrote, set `to` to that state and write no message. Nothing is sent then.
 {% endif %}

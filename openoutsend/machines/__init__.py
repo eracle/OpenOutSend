@@ -46,8 +46,9 @@ says when the entity last moved, and one seam (`Machine.handler_of`) where the r
 turn goes ahead of every state's own handler.
 
 **A reply is answered in whatever state they are**: they stay there (a move from the state
-to itself), or the turn says stop, leaves the message for a person, or takes one of the
-state's ``ON_REPLY`` edges. An email moves them to the next state as it goes, so whoever
+to itself), or the turn takes one of the state's ``ON_REPLY`` edges. Leaving them alone and
+handing them to a person are states too (``Reply(suppresses=, hands_over=)``): where someone
+is, is read from their state and nothing else. An email moves them to the next state as it goes, so whoever
 answers one writes from the state after it.
 
 **No state is a conversation.** What ties the emails to one person together is their

@@ -1,8 +1,8 @@
-"""A deal's reply turn: what the model answers, what ending and stopping record, and silence.
+"""A deal's reply turn: what the model answers, how it ends a deal, and silence.
 
 Most of these deals have had every step and rest in `closing`; the turn is the same in
 any state, and the ones taken during the steps are at the end. The lead writes back,
-and the model (or a session in its place) answers in the thread, ends the deal or stops.
+and the model (or a session in its place) answers in the thread or ends the deal.
 What every reply turn does (nothing incoming, a turn's validation, the guard) is tested
 once, in ``machines/test_machines.py``; this is the deal's own.
 Days are fixed dates of November 2026 (the 13th is a Friday) on a UTC clock with the
@@ -16,10 +16,11 @@ from agentic_fsm import TransitionError
 
 from openoutsend.core.agents.outreach import render_frame
 from openoutsend.core.sequences import BUILT_IN_REPLY, SequenceError
+from openoutsend.emails.contacts import owed_an_answer
 from openoutsend.emails.models import Thread
-from openoutsend.leads.lifecycle import machine_of
-from openoutsend.leads.models import Deal, Outcome
-from openoutsend.leads.states import COMPLETED, CLOSING, awaiting, machine_name
+from openoutsend.leads.lifecycle import ENDINGS, machine_of
+from openoutsend.leads.models import Deal
+from openoutsend.leads.states import CLOSING, CONVERTED, ON_A_REPLY, UNSUBSCRIBED, awaiting, machine_name
 from openoutsend.leads.suppression import is_suppressed
 from openoutsend.machines.handlers import ModelTurn, written_out
 from openoutsend.tests.emails import maillog
@@ -96,7 +97,7 @@ def sent_in(deal) -> list:
 
 def turn(theirs, **fields) -> dict:
     """A deal's turn as its move logs it: every field, and the message of theirs it is about."""
-    return {"message": None, "stop": False, "answering": theirs.pk, "outcome": None, **fields}
+    return {"message": None, "answering": theirs.pk, **fields}
 
 
 # ── A turn ──
@@ -126,68 +127,61 @@ def test_an_answer_is_logged_as_a_move_from_the_deals_state_to_itself(deal):
     assert (move.from_state, move.to_state) == ("closing", "closing")
     assert move.decided_by == "llm:test:test"
     assert move.decision == turn(reply, to="closing", message="Thanks. Where did she go?")
-    assert (deal.state, deal.outcome) == (CLOSING, "")
+    assert deal.state == CLOSING
 
 
-def test_the_model_ending_with_an_outcome_writes_it_and_sends_nothing(deal):
+@pytest.mark.parametrize("ending", ON_A_REPLY)
+def test_each_ending_the_model_may_choose_is_a_final_state_reached_with_nothing_sent(deal, ending):
     reply = they_wrote(deal, body="We already use something for this, thanks.")
 
-    with model_saying(to="completed", outcome="has_solution"):
+    with model_saying(to=ending):
         move = machine_of(deal).fire(deal.pk)
 
-    deal.refresh_from_db()
-    assert (move.decided_by, move.from_state, move.to_state) == ("llm:test:test", "closing", "completed")
-    assert move.decision == turn(reply, to="completed", outcome="has_solution")
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.HAS_SOLUTION)
+    assert (move.decided_by, move.from_state, move.to_state) == ("llm:test:test", "closing", ending)
+    assert move.decision == turn(reply, to=ending)
+    assert deal.state == ending
+    assert not Deal.objects.open().exists()
     assert len(sent_in(deal)) == 1
-    assert not is_suppressed(LEAD)
+    assert is_suppressed(LEAD) == (ending == UNSUBSCRIBED)
 
 
-def test_ending_without_an_outcome_is_refused(deal):
+def test_a_deal_the_model_ended_leaves_nobody_owed_an_answer(deal):
+    """So what they said "no thanks" to does not hold every later email to them."""
+    reply = they_wrote(deal, body="Not now, thanks.")
+    assert owed_an_answer(LEAD) == reply
+
+    with model_saying(to="bad_timing"):
+        machine_of(deal).fire(deal.pk)
+
+    assert owed_an_answer(LEAD) is None
+
+
+@pytest.mark.parametrize("ending", ["missed", "stopped", "undeliverable", "sent", "completed"])
+def test_an_ending_that_is_not_the_models_to_choose_is_refused(deal, ending):
+    """They are reached by the code that learns the fact."""
     they_wrote(deal)
     machine = machine_of(deal)
     moves_before = len(machine.history(deal.pk))
 
-    with pytest.raises(TransitionError, match="outcome is required when the deal ends"):
-        machine.fire(deal.pk, answer={"to": "completed"})
-
-    deal.refresh_from_db()
-    assert (deal.state, deal.outcome) == (CLOSING, "")
-    assert len(machine.history(deal.pk)) == moves_before
-
-
-def test_an_outcome_that_is_not_the_models_to_give_is_refused(deal):
-    """`missed`, `stopped` and `undeliverable` are written by the code that learns the fact."""
-    they_wrote(deal)
-
-    with pytest.raises(TransitionError, match="outcome"):
-        machine_of(deal).fire(deal.pk, answer={"to": "completed", "outcome": "stopped"})
+    with pytest.raises(TransitionError, match="doesn't validate"):
+        machine.fire(deal.pk, answer={"to": ending})
 
     assert deal.state == CLOSING
+    assert len(machine.history(deal.pk)) == moves_before
 
 
 # ── A request to stop ──
 
 
-def test_unsubscribed_is_not_an_outcome_the_model_gives(deal):
-    they_wrote(deal, body="Please don't email me again.")
-
-    with pytest.raises(TransitionError, match="outcome"):
-        machine_of(deal).fire(deal.pk, answer={"to": "completed", "outcome": "unsubscribed"})
-
-
-def test_a_stop_suppresses_the_address_and_ends_the_leads_other_open_deals(deal, box, lead, tmp_path):
+def test_unsubscribed_suppresses_the_address_and_ends_the_leads_other_open_deals(deal, box, lead, tmp_path):
     other = DealFactory(lead=lead, sequence=_folder(tmp_path, "relaunch"))
     they_wrote(deal, body="Please don't email me again.")
 
-    with model_saying(to="completed", stop=True):
+    with model_saying(to="unsubscribed"):
         machine_of(deal).fire(deal.pk)
 
-    deal.refresh_from_db()
-    other.refresh_from_db()
     assert is_suppressed(LEAD)
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNSUBSCRIBED)
-    assert (other.state, other.outcome) == (COMPLETED, Outcome.UNSUBSCRIBED)
+    assert (deal.state, other.state) == (UNSUBSCRIBED, UNSUBSCRIBED)
     assert machine_of(other).history(other.pk)[-1].decided_by == "code"
     assert len(sent_in(deal)) == 1
 
@@ -195,37 +189,21 @@ def test_a_stop_suppresses_the_address_and_ends_the_leads_other_open_deals(deal,
 def test_the_deal_that_read_the_request_is_ended_once_by_the_turns_move(deal):
     they_wrote(deal, body="Take me off your list.")
 
-    with model_saying(to="completed", stop=True):
+    with model_saying(to="unsubscribed"):
         machine_of(deal).fire(deal.pk)
 
-    ends = [move for move in machine_of(deal).history(deal.pk) if move.to_state == COMPLETED]
+    ends = [move for move in machine_of(deal).history(deal.pk) if move.to_state == UNSUBSCRIBED]
     assert [(move.decided_by, move.from_state) for move in ends] == [("llm:test:test", "closing")]
-
-
-def test_a_stop_that_leaves_the_deal_open_is_closed_by_its_states_handler(deal):
-    they_wrote(deal, body="Take me off your list.")
-    machine = machine_of(deal)
-
-    with model_saying(to="closing", stop=True):
-        stopped = machine.fire(deal.pk)
-    ended = machine.fire(deal.pk)
-
-    deal.refresh_from_db()
-    assert (stopped.from_state, stopped.to_state) == ("closing", "closing")
-    assert (ended.to_state, ended.decided_by) == ("completed", "code")
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNSUBSCRIBED)
-    assert is_suppressed(LEAD)
-    assert len(sent_in(deal)) == 1
 
 
 def test_any_other_ending_leaves_the_leads_other_deals_open(deal, lead, tmp_path):
     other = DealFactory(lead=lead, sequence=_folder(tmp_path, "relaunch"))
     they_wrote(deal, body="Not for us.")
 
-    with model_saying(to="completed", outcome="not_interested"):
+    with model_saying(to="not_interested"):
         machine_of(deal).fire(deal.pk)
 
-    assert (deal.state, other.state) == (COMPLETED, awaiting(0))
+    assert (deal.state, other.state) == ("not_interested", awaiting(0))
     assert not is_suppressed(LEAD)
 
 
@@ -235,11 +213,10 @@ def test_any_other_ending_leaves_the_leads_other_deals_open(deal, lead, tmp_path
 def test_a_session_ends_the_conversation_as_the_model_would(deal):
     they_wrote(deal, body="Booked for Tuesday.")
 
-    move = machine_of(deal).fire(deal.pk, answer={"to": "completed", "outcome": "converted"})
+    move = machine_of(deal).fire(deal.pk, answer="converted")
 
-    deal.refresh_from_db()
-    assert (move.to_state, move.decided_by) == ("completed", "agent")
-    assert deal.outcome == Outcome.CONVERTED
+    assert (move.to_state, move.decided_by) == ("converted", "agent")
+    assert deal.state == CONVERTED
     assert len(sent_in(deal)) == 1
 
 
@@ -256,9 +233,7 @@ def test_silence_closes_it_unresponsive_after_the_built_in_gap(deal):
     with on(november(20, 1)):
         move = machine.fire(deal.pk)
 
-    deal.refresh_from_db()
-    assert (move.from_state, move.to_state, move.decided_by) == ("closing", "completed", "code")
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNRESPONSIVE)
+    assert (move.from_state, move.to_state, move.decided_by) == ("closing", "unresponsive", "code")
     assert not is_suppressed(LEAD)
     assert len(sent_in(deal)) == 1
 
@@ -273,9 +248,7 @@ def test_a_folders_own_gap_closes_its_conversation(box, lead, tmp_path):
     with on(november(23, 23)):
         assert machine.fire(deal.pk) is None
     with on(november(24, 1)):
-        assert machine.fire(deal.pk).to_state == "completed"
-
-    assert Deal.objects.get(pk=deal.pk).outcome == Outcome.UNRESPONSIVE
+        assert machine.fire(deal.pk).to_state == "unresponsive"
 
 
 def test_a_folders_prompt_naming_no_gap_closes_after_the_built_in_one(box, lead, tmp_path):
@@ -287,7 +260,7 @@ def test_a_folders_prompt_naming_no_gap_closes_after_the_built_in_one(box, lead,
     with on(november(19, 23)):
         assert machine.fire(deal.pk) is None
     with on(november(20, 1)):
-        assert machine.fire(deal.pk).to_state == "completed"
+        assert machine.fire(deal.pk).to_state == "unresponsive"
 
 
 # ── What the model answers from ──
@@ -340,8 +313,10 @@ def test_a_session_is_briefed_with_what_the_model_would_be_given(deal):
     brief = machine_of(deal).brief(deal.pk)
 
     assert brief.prompt == given_to_the_model(deal)
-    assert [value for value, _ in brief.choices] == ["closing", "completed"]
-    assert "outcome" in brief.schema["properties"]
+    assert [value for value, _ in brief.choices] == ["closing", *ON_A_REPLY]
+    # The model reads when to choose each ending in the field it answers in.
+    for ending in ON_A_REPLY:
+        assert f"- {ending}: {ENDINGS[ending]}" in brief.schema["properties"]["to"]["description"]
 
 
 def test_the_answer_records_the_prompt_it_was_written_from(deal):

@@ -22,8 +22,8 @@ from openoutsend.core.sequences import COLD, key, named
 from openoutsend.emails.models import Direction, Mailbox, Message
 from openoutsend.leads.ingest import ingest
 from openoutsend.leads.lifecycle import opening_step
-from openoutsend.leads.models import Deal, Outcome
-from openoutsend.leads.states import COMPLETED, CLOSING, awaiting
+from openoutsend.leads.models import Deal
+from openoutsend.leads.states import CLOSING, NOT_INTERESTED, STOPPED, UNRESPONSIVE, awaiting
 from openoutsend.send_pass import run_send_pass
 from openoutsend.tests.emails import maillog
 from openoutsend.tests.factories import let_days_pass, model_saying, sequence_folder
@@ -118,7 +118,7 @@ def test_a_silent_lead_gets_the_opener_and_is_closed_once_the_silence_has_run_ou
 
     deal = _deal()
     assert (result.opened, len(written)) == (1, 1)
-    assert (deal.sequence, deal.state, deal.outcome) == ("cold", CLOSING, "")
+    assert (deal.sequence, deal.state) == ("cold", CLOSING)
     assert _sent(deal) == ["Email 1."]
 
     let_days_pass(14)
@@ -126,7 +126,7 @@ def test_a_silent_lead_gets_the_opener_and_is_closed_once_the_silence_has_run_ou
 
     deal = _deal()
     assert result.gave_up == 1
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNRESPONSIVE)
+    assert deal.state == UNRESPONSIVE
     assert len(written) == 1
     assert _sent(deal) == ["Email 1."]
 
@@ -151,7 +151,7 @@ def test_a_lead_who_replies_is_answered_by_the_models_turn(written):
 
     deal = _deal()
     assert (result.answered, result.ended, result.failed) == (1, 0, 0)
-    assert (deal.state, deal.outcome) == (CLOSING, "")
+    assert deal.state == CLOSING
     assert _sent(deal) == ["Email 1.", "What does by hand look like?"]
     answer = deal.thread.messages.order_by("pk").last()
     assert (answer.subject, answer.in_reply_to) == (f"Re: {SUBJECT}", reply.message_id)
@@ -173,7 +173,7 @@ def test_an_answered_lead_is_not_answered_twice_and_silence_then_closes_it(writt
 
     deal = _deal()
     assert result.gave_up == 1
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNRESPONSIVE)
+    assert deal.state == UNRESPONSIVE
     assert len(_sent(deal)) == 2
 
 
@@ -196,12 +196,12 @@ def test_the_model_ends_the_conversation_and_says_why(written):
     run_send_pass()
     _they_wrote("Not for us, thanks.")
 
-    with model_saying(to=COMPLETED, outcome="not_interested"):
+    with model_saying(to=NOT_INTERESTED):
         result = run_send_pass()
 
     deal = _deal()
     assert (result.answered, result.ended) == (0, 1)
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.NOT_INTERESTED)
+    assert deal.state == NOT_INTERESTED
     assert _sent(deal) == ["Email 1."]
 
 
@@ -227,7 +227,7 @@ def test_each_step_goes_on_its_day_in_one_thread_and_then_the_deal_converses(wri
 
     assert written == EVERY_STEP
     deal = _deal()
-    assert (deal.state, deal.outcome) == (CLOSING, "")
+    assert deal.state == CLOSING
     sends = deal.thread.messages.filter(direction=Direction.OUTBOUND).order_by("sent_at")
     assert list(sends.values_list("step", flat=True)) == [0, 1, 2]
     assert set(sends.values_list("subject", flat=True)) == {SUBJECT}
@@ -242,7 +242,7 @@ def test_each_step_goes_on_its_day_in_one_thread_and_then_the_deal_converses(wri
 
     deal = _deal()
     assert result.gave_up == 1
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNRESPONSIVE)
+    assert deal.state == UNRESPONSIVE
     assert len(written) == 3
     assert deal.thread.messages.filter(direction=Direction.OUTBOUND).count() == 3
 
@@ -271,7 +271,7 @@ def test_a_lead_who_replied_is_answered_where_the_deal_rests_and_still_gets_the_
 
     deal = _deal()
     assert (result.answered, result.stepped, result.failed, len(written)) == (1, 0, 0, 1)
-    assert (deal.state, deal.outcome) == (awaiting(1), "")
+    assert deal.state == awaiting(1)
     answer = deal.thread.messages.filter(direction=Direction.OUTBOUND).order_by("pk").last()
     assert (answer.step, answer.body_text) == (None, "Thanks. What was wrong with it?")
     assert answer.subject == f"Re: {SUBJECT}"
@@ -295,14 +295,14 @@ def test_a_piped_stop_ends_the_deal(written, sequence):
 
     _enrol(sequence, stop=True)
     deal = _deal()
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.STOPPED)
+    assert deal.state == STOPPED
 
     _two_weeks_pass()
     run_send_pass(sequence=sequence)
 
     assert len(written) == 1
     deal = _deal()
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.STOPPED)
+    assert deal.state == STOPPED
 
 
 def test_a_lead_arriving_after_e0s_grace_opens_with_the_next_step_on_its_own_day(written,

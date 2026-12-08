@@ -2,8 +2,8 @@
 
 A thread carries the machine and the entity it belongs to (`Thread.machine`,
 `Thread.entity`), written when the entity's first email opens it, so a reply finds
-whoever is waiting for it. What is incoming is read off the mail log, never stored:
-a thread's newest turn of theirs with no answer of ours after it.
+whoever is waiting for it. What is incoming is read off the mail log: a thread's newest
+turn of theirs, not closed, with no answer of ours after it.
 
 The threads say who answers, not what is read: what a turn is written from is the
 person's whole timeline, across every machine that sells the same product
@@ -26,21 +26,19 @@ def threads_of(machine: str, entity: str):
     return Thread.objects.filter(machine=machine, entity=str(entity)).order_by("pk")
 
 
-def incoming(machine: str, entity: str, *, left: frozenset = frozenset()) -> Message | None:
-    """The message waiting for an answer: a thread's newest turn of theirs that nothing
-    of ours has answered since.
+def incoming(machine: str, entity: str, *, settled: frozenset = frozenset()) -> Message | None:
+    """The message waiting for an answer: a thread's newest turn of theirs that nobody
+    closed and nothing of ours has answered since (``contacts.is_an_answer``).
 
-    A step of a sequence (a send that records its ``step``) is not an answer: it was
-    going on its day whoever wrote, so whoever wrote before it is still owed one.
     Turns only, so a bounce or an out-of-office is never one. With several threads
-    waiting, the one stored first. *left* are the ids of the messages left for a
-    person, which wait for that person and not for this.
+    waiting, the one stored first. *settled* are the ids of the messages that are not
+    the caller's to answer, waiting or not.
     """
     waiting = []
     for thread in threads_of(machine, entity):
-        unanswered = _unanswered(thread)
-        if unanswered is not None and unanswered.pk not in left:
-            waiting.append(unanswered)
+        message = _unanswered(thread)
+        if message is not None and message.pk not in settled:
+            waiting.append(message)
     return min(waiting, key=lambda message: message.pk) if waiting else None
 
 
@@ -57,16 +55,10 @@ def opens_a_thread(machine: str, entity: str) -> bool:
 
 
 def _unanswered(thread) -> Message | None:
-    """*thread*'s newest turn of theirs, unless an answer of ours follows it."""
-    from openoutsend.emails.contacts import is_an_answer
+    """*thread*'s newest turn of theirs, unless it was closed or an answer of ours follows it."""
+    from openoutsend.emails.contacts import unanswered
 
-    unanswered = None
-    for turn in thread.turns().select_related("thread__mailbox"):
-        if not turn.is_outbound:
-            unanswered = turn
-        elif unanswered is not None and is_an_answer(turn):
-            unanswered = None
-    return unanswered
+    return unanswered(thread.turns().select_related("thread__mailbox"))
 
 
 def open_thread(machine: str, entity: str, mailbox, to_address: str, subject: str, body: str,

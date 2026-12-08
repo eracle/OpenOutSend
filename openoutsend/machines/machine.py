@@ -11,7 +11,8 @@ own otherwise. The conditions of the state's edges are tried before either.
 
 **No automated email goes to someone owed an answer** (`_sendable_address`): a message
 of theirs nothing of ours has answered, in any machine that sells the same product
-(`emails/contacts.py`), one left for a person included. The answer to it is the one email that may go.
+(`emails/contacts.py`), one that waits for a person included. The answer to it is the one
+email that may go, and a message closed without one holds nothing.
 
 `progress` stops after a move back to a state it already left, so it takes at most one
 reply turn per call.
@@ -31,9 +32,7 @@ from openoutsend.errors import OutsendError
 from openoutsend.machines import channel
 from openoutsend.machines.emailing import SendEmail
 from openoutsend.machines.folder import Folder
-from openoutsend.machines.handlers import (
-    ON_REPLY, READ, STOP_REASON, Reply, ReplyFirst, Wait, left_for_a_person, names,
-)
+from openoutsend.machines.handlers import ON_REPLY, STOP_REASON, Reply, ReplyFirst, Wait, names
 from openoutsend.machines.person import Person
 
 DJANGO_BACKEND = "agentic_fsm.backends.django"
@@ -105,7 +104,7 @@ class MailMachine(Machine):
         _check_replies_are_taken(self)
         _check_mail_handlers(self)
         self._reply_first = {
-            state: ReplyFirst(reply, state, self.ends_of(state))
+            state: ReplyFirst(reply, state, self.chosen_from(state))
             for state in states if reply is not None and reply.takes(state)
         }
 
@@ -113,7 +112,7 @@ class MailMachine(Machine):
         """The reply turn ahead of the state's own handler, where the machine answers."""
         return self._reply_first.get(state, state.handler)
 
-    def ends_of(self, state: States) -> tuple[States, ...]:
+    def chosen_from(self, state: States) -> tuple[States, ...]:
         """The other states a reply turn in *state* may choose: where its ``ON_REPLY`` edges lead."""
         return tuple(edge.to_state for edge in self.edges
                      if edge.from_state is state and edge.when is ON_REPLY and edge.to_state is not state)
@@ -174,8 +173,8 @@ class MailMachine(Machine):
     def incoming(self, entity):
         """The message of *entity*'s waiting for this machine's answer, or ``None``.
 
-        Nobody on the suppression list is owed one, a message a turn left for a person
-        waits for that person, and one a state's own handler read is not asked about.
+        Nobody on the suppression list is owed one, and a message a logged move names in
+        ``answering`` is settled for the model: it was answered, or it waits for a person.
         """
         if self.suppressed(entity):
             return None
@@ -183,20 +182,13 @@ class MailMachine(Machine):
         message = channel.incoming(self.name, key)
         if message is None:
             return None
-        taken = self._not_the_models(key)
-        return channel.incoming(self.name, key, left=taken) if taken else message
+        settled = self._settled(key)
+        return channel.incoming(self.name, key, settled=settled) if settled else message
 
-    def _not_the_models(self, key) -> frozenset:
-        """The ids of the messages this machine's log says are not the model's to answer:
-        each one a turn left for a person, and each one a state's own handler read (the
-        ``read`` its move logged)."""
-        taken = set()
-        for move in self.history(key):
-            decision = move.decision or {}
-            if left_for_a_person(decision) and decision.get("answering"):
-                taken.add(decision["answering"])
-            taken.update(decision.get(READ) or ())
-        return frozenset(taken)
+    def _settled(self, key) -> frozenset:
+        """The ids of the messages the moves of the entity *key* were about."""
+        about = ((move.decision or {}).get("answering") for move in self.history(key))
+        return frozenset(message_id for message_id in about if message_id)
 
     def owed_an_answer(self, entity) -> bool:
         """Whether *entity*'s address is owed an answer: a message of theirs, in any
@@ -325,11 +317,11 @@ class MailMachine(Machine):
 
 
 def _check_reply(states: type[States], reply: Reply, folder: Folder | None) -> None:
-    """Every state ``leaves`` names is the machine's, and each state that takes a turn has a
+    """Every state the reply names is the machine's, and each state that takes a turn has a
     file to answer from."""
-    for left in reply.leaves:
-        if not any(names(left, state) for state in states):
-            raise MachineError(f"reply= names {left!r}, which is not a state of {states.__name__}")
+    for named in (*reply.leaves, reply.suppresses, reply.hands_over):
+        if named is not None and not any(names(named, state) for state in states):
+            raise MachineError(f"reply= names {named!r}, which is not a state of {states.__name__}")
     for value in folder.state_replies if folder else ():
         if not any(state.value == value and reply.takes(state) for state in states):
             raise MachineError(f"{value}.reply.j2 answers in {value!r}, which is not a state of "

@@ -10,10 +10,8 @@ folder, and every one has the same shape:
     closing         every step has gone                 (a wait: a reply in it is answered,
                                                          silence ends the deal; only in an
                                                          install that answers replies)
-    completed       over, with `Deal.outcome` saying why
 
-**The state says where the deal is; the outcome says why it ended.** `Outcome` stays a
-column on `Deal`, written by the step that ends it.
+and then one final state per way a deal ends, so why it ended is its state.
 
 This module holds only names, so the models can import it. The states themselves are
 declared per folder, where the machine is built.
@@ -21,7 +19,50 @@ declared per folder, where the machine is built.
 from __future__ import annotations
 
 CLOSING = "closing"
+
+# ── The endings ──
+
+# What the model reads in a reply.
+CONVERTED = "converted"
+NOT_INTERESTED = "not_interested"
+WRONG_FIT = "wrong_fit"
+NO_BUDGET = "no_budget"
+HAS_SOLUTION = "has_solution"
+BAD_TIMING = "bad_timing"
+# The model's too, and silence after the last step.
+UNRESPONSIVE = "unresponsive"
+
+# The model's too, and the suppression list. Distinct from `not_interested`, which is a
+# verdict on the offer: this one is a verdict on being written to at all, and the only
+# ending carrying a duty: the address goes on the account-wide list and stays there.
+UNSUBSCRIBED = "unsubscribed"
+# The receiver said there is nobody at that address. Not `unsubscribed`: nobody asked for
+# anything, and a dead mailbox must not read as withdrawn consent.
+UNDELIVERABLE = "undeliverable"
+# The producer piped the line with `stop`: whatever the sequence was for has happened by
+# other means (a payment), and only the producer knows what.
+STOPPED = "stopped"
+
+# Every step was already past its grace when the lead was enrolled
+# (`leads/lifecycle.opening_step`), so nothing was ever sent. Not `unresponsive`: nobody
+# was asked anything.
+MISSED = "missed"
+# Every step went and the install answers no replies (`core/conf.conversations`): the
+# sequence was a broadcast, and nobody was waited on.
+SENT = "sent"
+
+#: The endings a reply's turn may choose, in the order the model is shown them.
+ON_A_REPLY = (CONVERTED, NOT_INTERESTED, WRONG_FIT, NO_BUDGET, HAS_SOLUTION, BAD_TIMING,
+              UNRESPONSIVE, UNSUBSCRIBED)
+
+#: Where a deal that ended before 3.0 may still rest, with why in `Deal.outcome`. No
+#: machine has the state: it is named so such a deal is never taken for an open one.
 COMPLETED = "completed"
+
+#: Every stored state of a deal that is over.
+ENDED = frozenset({*ON_A_REPLY, UNDELIVERABLE, STOPPED, MISSED, SENT, COMPLETED})
+
+# ── The queues ──
 
 #: The queues a pass works (`send_pass.py`): the tags of a deal machine's states.
 WAITING = "waiting"

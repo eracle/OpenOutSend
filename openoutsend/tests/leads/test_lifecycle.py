@@ -18,8 +18,11 @@ from openoutsend.emails.models import Message, Thread
 from openoutsend.emails.steps.send import Plan
 from openoutsend.leads import lifecycle
 from openoutsend.leads.lifecycle import machine_for, machine_of, opening_step
-from openoutsend.leads.models import Deal, Outcome, Suppression
-from openoutsend.leads.states import COMPLETED, CLOSING, awaiting, machine_name, sending
+from openoutsend.leads.models import Deal, Suppression
+from openoutsend.leads.states import (
+    CLOSING, COMPLETED, CONVERTED, ENDED, MISSED, ON_A_REPLY, SENT, STOPPED, UNDELIVERABLE, UNSUBSCRIBED,
+    awaiting, machine_name, sending,
+)
 from openoutsend.planner import due_deals
 from openoutsend.tests.emails import maillog
 from openoutsend.tests.factories import DealFactory, LeadFactory, put_in_state, sequence_folder, write_folder
@@ -95,35 +98,47 @@ def no_box_is_free():
 # ── The graph ──
 
 
-def test_a_folder_becomes_two_states_a_step_then_the_conversation_and_the_end(machine, relaunch):
+CONVERSING_ENDINGS = [*ON_A_REPLY, "undeliverable", "stopped", "missed"]
+BROADCAST_ENDINGS = ["unsubscribed", "undeliverable", "stopped", "missed", "sent"]
+BY_A_FACT = ("unsubscribed", "undeliverable", "stopped")
+
+
+def test_a_folder_becomes_two_states_a_step_then_the_conversation_and_the_endings(machine, relaunch):
     graph = machine.graph()
 
     assert graph.name == f"deal-{relaunch}" == machine_name(relaunch)
     assert [state.value for state in graph.states] == [
         "awaiting_E0", "sending_E0", "awaiting_E1", "sending_E1", "awaiting_E2", "sending_E2",
-        "closing", "completed",
+        "closing", *CONVERSING_ENDINGS,
     ]
     assert machine.initial.value == "awaiting_E0"
-    assert [state.kind for state in graph.states].count("final") == 1
+    assert [state.value for state in graph.states if state.kind == "final"] == CONVERSING_ENDINGS
+
+
+def test_every_ending_is_known_as_one(machine, broadcast):
+    finals = {state.value for built in (machine, broadcast) for state in built.states if state.is_final}
+
+    assert finals | {COMPLETED} == ENDED == set(lifecycle.ENDINGS) | {COMPLETED}
 
 
 def test_every_state_has_its_one_handler_and_its_edges(machine):
     graph = machine.graph()
 
     own = ["Awaiting", "Sending", "Awaiting", "Sending", "Awaiting", "Sending", "Closing"]
-    assert [state.handler for state in graph.states] == [*[f"reply, then {name}" for name in own], None]
-    assert sorted(graph.edges) == sorted([
+    assert [state.handler for state in graph.states if state.kind != "final"] == \
+        [f"reply, then {name}" for name in own]
+    edges = list(zip(graph.edges, graph.conditions, strict=True))
+    assert sorted(edge for edge, condition in edges if condition is None) == sorted([
         ("awaiting_E0", "sending_E0"), ("awaiting_E0", "awaiting_E1"), ("awaiting_E0", "awaiting_E2"),
-        ("sending_E0", "awaiting_E1"),
+        ("awaiting_E0", "missed"), ("sending_E0", "awaiting_E1"),
         ("awaiting_E1", "sending_E1"), ("sending_E1", "awaiting_E2"),
-        ("awaiting_E2", "sending_E2"), ("sending_E2", "closing"),
-        *[(state, "completed") for state in OPEN_STATES],
-        # What a reply's turn may choose: to stay, or to end the deal.
-        *[(state, state) for state in OPEN_STATES],
-        *[(state, "completed") for state in OPEN_STATES],
+        ("awaiting_E2", "sending_E2"), ("sending_E2", "closing"), ("closing", "unresponsive"),
     ])
-    on_a_reply = [edge for edge, condition in zip(graph.edges, graph.conditions, strict=True) if condition]
-    assert set(on_a_reply) == {(state, end) for state in OPEN_STATES for end in (state, "completed")}
+    # What a reply's turn may choose: to stay, or to end the deal.
+    assert {edge for edge, condition in edges if condition == "on a reply"} == \
+        {(state, end) for state in OPEN_STATES for end in (state, *ON_A_REPLY)}
+    assert {edge for edge, condition in edges if condition not in (None, "on a reply")} == \
+        {(state, end) for state in OPEN_STATES for end in BY_A_FACT}
 
 
 def test_a_one_step_folder_has_no_later_step_to_open_with(tmp_path):
@@ -131,10 +146,11 @@ def test_a_one_step_folder_has_no_later_step_to_open_with(tmp_path):
 
     graph = single.graph()
 
-    assert [state.value for state in graph.states] == ["awaiting_E0", "sending_E0", "closing", "completed"]
+    assert [state.value for state in graph.states] == \
+        ["awaiting_E0", "sending_E0", "closing", *CONVERSING_ENDINGS]
     assert ("sending_E0", "closing") in graph.edges
     targets = {target for source, target in graph.edges if source == "awaiting_E0"}
-    assert targets == {"sending_E0", "completed", "awaiting_E0"}
+    assert targets == {"sending_E0", "awaiting_E0", *CONVERSING_ENDINGS}
 
 
 # ── A folder with no conversation ──
@@ -161,9 +177,9 @@ def test_a_folder_with_no_conversation_ends_at_its_last_send(broadcast):
     graph = broadcast.graph()
 
     assert [state.value for state in graph.states] == [
-        "awaiting_E0", "sending_E0", "awaiting_E1", "sending_E1", "awaiting_E2", "sending_E2", "completed",
+        "awaiting_E0", "sending_E0", "awaiting_E1", "sending_E1", "awaiting_E2", "sending_E2", *BROADCAST_ENDINGS,
     ]
-    assert [target for source, target in graph.edges if source == "sending_E2"] == ["completed"]
+    assert [target for source, target in graph.edges if source == "sending_E2"] == [*BY_A_FACT, "sent"]
 
 
 def test_the_last_send_of_a_broadcast_ends_the_deal_sent(broadcast, relaunch, box):
@@ -173,8 +189,8 @@ def test_the_last_send_of_a_broadcast_ends_the_deal_sent(broadcast, relaunch, bo
     move = broadcast.fire(deal.pk, entity=deal)
 
     deal.refresh_from_db()
-    assert (move.from_state, move.to_state) == ("sending_E2", "completed")
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.SENT)
+    assert (move.from_state, move.to_state) == ("sending_E2", "sent")
+    assert deal.state == SENT
     assert deal.thread.messages.order_by("pk").last().body_text == "Last note, Asha."
 
 
@@ -185,9 +201,22 @@ def test_a_broadcast_deal_that_must_stop_is_ended_stopped_and_not_sent(broadcast
 
     broadcast.fire(deal.pk, entity=deal)
 
-    deal.refresh_from_db()
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.STOPPED)
+    assert deal.state == STOPPED
     assert deal.thread.messages.count() == 1
+
+
+@pytest.mark.parametrize("state", [COMPLETED, CONVERTED])
+def test_a_deal_that_ended_in_a_state_the_machine_lacks_is_over(broadcast, relaunch, state):
+    """It ended before 3.0, or while the install answered replies: a run over every deal
+    looks past it, and the others move."""
+    ended = _deal(relaunch, state=state, stop=True)
+    stopped = _deal(relaunch, lead=LeadFactory(email="bo@example.com"), stop=True)
+
+    assert list(Deal.objects.open()) == [stopped]
+    assert broadcast.due() == [str(stopped.pk)]
+    assert broadcast.due(entities=[ended.pk]) == []
+    assert [move.entity for move in broadcast.progress_all()] == [str(stopped.pk)]
+    assert (ended.state, stopped.state) == (state, STOPPED)
 
 
 # ── Reading the state ──
@@ -200,7 +229,7 @@ def test_a_deal_reads_its_state_from_its_folders_machine(machine, relaunch):
     assert machine.state_of(deal.pk) is machine.initial
     assert list(Deal.objects.in_state(awaiting(0))) == [deal]
     assert list(Deal.objects.open()) == [deal]
-    assert not Deal.objects.in_state(sending(0), CLOSING, COMPLETED).exists()
+    assert not Deal.objects.in_state(sending(0), CLOSING, *ENDED).exists()
 
 
 def test_a_deal_never_started_has_no_state():
@@ -307,7 +336,7 @@ def test_the_last_send_moves_the_deal_to_its_conversation(machine, relaunch, box
     move = machine.fire(deal.pk, entity=deal)
 
     assert (move.from_state, move.to_state) == ("sending_E2", "closing")
-    assert (deal.state, Deal.objects.get(pk=deal.pk).outcome) == (CLOSING, "")
+    assert deal.state == CLOSING
     assert deal.thread.messages.order_by("pk").last().body_text == "Last note, Asha."
 
 
@@ -332,8 +361,8 @@ def test_a_deal_that_arrived_with_every_step_past_its_grace_is_closed_missed(mac
     move = machine.fire(deal.pk)
 
     deal.refresh_from_db()
-    assert (move.decided_by, move.from_state, move.to_state) == ("code", "awaiting_E0", "completed")
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.MISSED)
+    assert (move.decided_by, move.from_state, move.to_state) == ("code", "awaiting_E0", "missed")
+    assert deal.state == MISSED
     assert not Message.objects.exists()
 
 
@@ -347,7 +376,6 @@ def test_a_deal_with_a_step_still_in_its_grace_is_not_closed(machine, relaunch):
         machine.fire(late.pk)
 
     assert (on_time.state, late.state) == (awaiting(0), awaiting(2))
-    assert not Deal.objects.exclude(outcome="").exists()
 
 
 def test_a_deal_whose_first_step_is_in_its_grace_does_not_open_later(machine, relaunch):
@@ -431,16 +459,17 @@ def test_a_leads_opener_skips_the_weekend_on_their_own_calendar():
 # ── Ending a suppressed or stopped deal ──
 
 
+@pytest.mark.parametrize("cause", [UNSUBSCRIBED, UNDELIVERABLE])
 @pytest.mark.parametrize("state", OPEN_STATES)
-def test_a_deal_whose_address_is_suppressed_is_ended_from_every_open_state(machine, relaunch, state):
+def test_a_deal_whose_address_is_suppressed_is_ended_from_every_open_state(machine, relaunch, state, cause):
+    """Why the address is on the list is the state it ends in: a dead mailbox is not an opt-out."""
     deal = _deal(relaunch, state=state)
-    Suppression.objects.create(email="asha@example.com")
+    Suppression.objects.create(email="asha@example.com", cause=cause)
 
     move = machine.fire(deal.pk, entity=deal)
 
-    deal.refresh_from_db()
-    assert (move.decided_by, move.from_state, move.to_state) == ("code", state, "completed")
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNSUBSCRIBED)
+    assert (move.decided_by, move.from_state, move.to_state) == ("code", state, cause)
+    assert deal.state == cause
 
 
 @pytest.mark.parametrize("state", OPEN_STATES)
@@ -449,21 +478,20 @@ def test_a_deal_whose_line_says_stop_is_ended_stopped_from_every_open_state(mach
 
     move = machine.fire(deal.pk)
 
-    deal.refresh_from_db()
-    assert (move.from_state, move.to_state) == (state, "completed")
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.STOPPED)
+    assert (move.from_state, move.to_state) == (state, "stopped")
+    assert deal.state == STOPPED
 
 
-def test_an_outcome_set_before_the_end_is_kept(machine, relaunch):
-    """Whoever suppressed the address says why: a dead mailbox is not an opt-out."""
-    deal = _deal(relaunch, state=awaiting(1))
-    Suppression.objects.create(email="asha@example.com")
-    deal.outcome = Outcome.UNDELIVERABLE
+def test_a_stopped_deal_with_a_message_waiting_is_ended_and_no_model_asked(machine, relaunch, box):
+    deal = _written_to(_deal(relaunch), box, awaiting(1))
+    _they_wrote(deal)
+    Deal.objects.filter(pk=deal.pk).update(stop=True)
 
-    machine.fire(deal.pk, entity=deal)
+    with patch("openoutsend.machines.handlers.ModelTurn.ask") as ask:
+        move = machine.fire(deal.pk)
 
-    deal.refresh_from_db()
-    assert (deal.state, deal.outcome) == (COMPLETED, Outcome.UNDELIVERABLE)
+    ask.assert_not_called()
+    assert (move.decided_by, move.to_state) == ("code", STOPPED)
 
 
 def test_a_suppressed_address_comes_before_the_lines_stop(machine, relaunch):
@@ -472,8 +500,7 @@ def test_a_suppressed_address_comes_before_the_lines_stop(machine, relaunch):
 
     machine.fire(deal.pk)
 
-    deal.refresh_from_db()
-    assert deal.outcome == Outcome.UNSUBSCRIBED
+    assert deal.state == UNSUBSCRIBED
 
 
 @pytest.mark.parametrize("state", OPEN_STATES)
@@ -484,12 +511,11 @@ def test_a_deal_neither_suppressed_nor_stopped_is_not_ended(machine, relaunch, s
     with no_box_is_free():
         assert machine.fire(deal.pk) is None
 
-    deal.refresh_from_db()
-    assert (deal.state, deal.outcome) == (state, "")
+    assert deal.state == state
 
 
 def test_an_ended_deal_cannot_be_ended_again(machine, relaunch):
-    deal = _deal(relaunch, state=COMPLETED, stop=True)
+    deal = _deal(relaunch, state=CONVERTED, stop=True)
 
     with pytest.raises(TransitionError, match="a final state"):
         machine.fire(deal.pk)
@@ -505,7 +531,7 @@ def test_two_folders_are_two_machines_under_two_names(tmp_path, relaunch):
 
     assert one is not other
     assert (one.name, other.name) == ("deal-relaunch", "deal-event")
-    assert len(one.graph().states) == 8 and len(other.graph().states) == 4
+    assert awaiting(2) in one.states and awaiting(2) not in other.states
 
 
 def test_a_deal_of_one_folder_is_not_seen_by_the_other(tmp_path, relaunch):
@@ -594,7 +620,7 @@ def test_a_skipped_last_step_still_ends_a_broadcast_deal(broadcast, relaunch, bo
 
     move = broadcast.fire(deal.pk, entity=deal)
 
-    assert move.to_state == "completed"
+    assert move.to_state == "sent"
     assert deal.thread.messages.filter(step__isnull=False).count() == 1
 
 
@@ -676,7 +702,7 @@ def test_nobody_owed_an_answer_is_closed_for_silence(machine, relaunch, box):
     with on(november(30)), replies_held():
         assert machine.fire(deal.pk) is None
         _we_answered(deal, theirs)
-        assert machine.fire(deal.pk).to_state == "completed"
+        assert machine.fire(deal.pk).to_state == "unresponsive"
 
 
 def test_a_held_reply_turn_calls_no_model_and_leaves_the_state_to_its_own_handler(machine, relaunch, box):

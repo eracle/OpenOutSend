@@ -20,8 +20,8 @@ from openoutsend.core.sequences import key
 from openoutsend.emails.models import Direction, Message, Thread
 from openoutsend.errors import DraftPending, OutsendError
 from openoutsend.leads.lifecycle import machine_of
-from openoutsend.leads.models import Outcome, PendingDraft
-from openoutsend.leads.states import COMPLETED, CLOSING, awaiting, machine_name, sending
+from openoutsend.leads.models import PendingDraft
+from openoutsend.leads.states import CLOSING, NOT_INTERESTED, STOPPED, awaiting, machine_name, sending
 from openoutsend.send_pass import run_send_pass
 from openoutsend.tests.emails import maillog
 from openoutsend.tests.factories import DealFactory, LeadFactory, UserFactory, put_in_state, write_folder
@@ -291,7 +291,7 @@ class TestALaterStep:
         assert result.stepped == 0
         assert PendingDraft.objects.count() == 0
         deal.refresh_from_db()
-        assert (deal.state, deal.outcome) == (COMPLETED, Outcome.STOPPED)
+        assert deal.state == STOPPED
 
 
 def _wrote_back(box, address="lead@acme.com"):
@@ -418,7 +418,7 @@ class TestAReply:
         box = maillog.mailbox()
         closed = _wrote_back(box)
         PendingDraft.objects.create(deal=closed, body="Which ones?")
-        put_in_state(closed, COMPLETED)
+        put_in_state(closed, NOT_INTERESTED)
 
         with patch("openoutsend.emails.sender._deliver") as deliver:
             result = run_send_pass(agent_draft=AgentDraft(active=True))

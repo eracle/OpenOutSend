@@ -217,6 +217,9 @@ class Message(models.Model):
     # A turn of theirs only: when its contact's facts were brought up to date with it
     # (``emails/facts.py``). NULL = not read into them yet.
     facts_read_at = models.DateTimeField(null=True, blank=True)
+    # A turn of theirs only: when it was settled with no answer (``contacts.close``), by a
+    # person or by a reply turn that moved them on. NULL = an answer is what settles it.
+    closed_at = models.DateTimeField(null=True, blank=True)
     owner = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
         related_name="messages",
@@ -244,6 +247,14 @@ class Message(models.Model):
     @property
     def is_outbound(self) -> bool:
         return self.direction == Direction.OUTBOUND
+
+    @property
+    def opens_its_thread(self) -> bool:
+        """Whether nothing came before this message in its thread, mail filed
+        ``unrelated`` included."""
+        if self.thread_id is None:
+            return True
+        return self.thread.messages.order_by("sent_at", "pk").values_list("pk", flat=True).first() == self.pk
 
     @property
     def never_left(self) -> bool:

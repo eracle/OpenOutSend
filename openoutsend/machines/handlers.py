@@ -15,14 +15,6 @@ from openoutsend.errors import OutsendError
 
 STOP_REASON = "asked to stop, or answered with an insult, in a reply"
 
-# The field of a logged decision that names the messages of theirs a state's own handler
-# read, by stored id: the model is never asked about those, in whatever state the entity
-# is later (`MailMachine.incoming`).
-READ = "read"
-
-# The field of a `Turn` subclass that lets the model leave a message for a person.
-FOR_A_PERSON = "for_a_person"
-
 
 # ── An edge the model takes ──
 
@@ -52,12 +44,11 @@ ON_REPLY = OnReply()
 
 
 class Turn(Decision):
-    """One turn taken when they write: answer and stay, stop, or leave.
+    """One turn taken when they write: answer and stay, or move to another state.
 
-    A machine whose turn carries more (why it ended) declares a subclass with the
-    fields it adds (``Reply(schema=)``); the whole turn is logged with its move. A
-    subclass with a ``for_a_person: bool`` field lets the model leave their message for a
-    person to answer.
+    Where they are is said by ``to`` alone. A machine whose turn carries more (why
+    nothing was sent) declares a subclass with the fields it adds (``Reply(schema=)``);
+    the whole turn is logged with its move.
     """
 
     to: States
@@ -69,15 +60,10 @@ class Turn(Decision):
             "Leave empty when nothing is sent."
         ),
     )
-    stop: bool = Field(
-        default=False,
-        description=(
-            "True when they ask to be left alone, or answer with an insult. Nothing is sent, "
-            "and their address is never written to again."
-        ),
-    )
     answering: SkipJsonSchema[int | None] = None
-    """The stored id of the message of theirs the turn is about, set by the machine."""
+    """The stored id of the message of theirs the turn is about, set by the machine. No
+    turn is taken on a message a logged move names here, so a state's own handler that
+    reads one logs it under the same name."""
 
 
 # ── A wait ──
@@ -155,24 +141,26 @@ class Reply:
 
     * it answers, and the entity stays where it is (a move from the state to itself,
       its message sent);
-    * it says ``stop``, when they ask to be left alone or answer with an insult:
-      nothing is sent and their address goes on the suppression list, which every
-      machine reads before a send;
-    * it leaves the message for a person, where the schema has a ``for_a_person`` field:
-      nothing is sent, the entity stays, and no automated email goes to them until a
-      person has answered. The move names the message, so the model is not asked about
-      it again;
     * it moves the entity along one of the state's ``ON_REPLY`` edges, with nothing sent.
+      The model reads each state it may choose with its description, so when to choose
+      one is written there. Their message is closed (``contacts.close``): nobody is owed
+      an answer to it.
 
     How to answer is the folder's ``reply.j2``, or the state's own ``<state>.reply.j2``
     (``MailMachine(folder=)``), rendered with the person's variables. Whether a turn may be
     taken now is ``Person.may_answer``.
 
+    A state is named here by its stored value or as the state itself:
+
     ``leaves`` are the states that take no reply turn (one whose own handler reads the
-    reply, one nobody was written to from yet), by their stored value or as the states
-    themselves. A handler that reads the reply itself logs the stored ids of what it read
-    under ``read`` in its decision, so the turn is not taken on those messages once the
-    entity is in a state that takes one.
+    reply, one nobody was written to from yet).
+
+    ``suppresses`` is the state for whoever asks to be left alone: choosing it puts their
+    address on the suppression list, which every machine reads before a send.
+
+    ``hands_over`` is the state in which a person answers them. Choosing it leaves their
+    message owed an answer, so no automated email goes to them until that person has given
+    it or closed the message. It takes no reply turn: what they write there joins the first.
 
     ``schema`` is the turn's own ``Turn`` subclass, for one that says more than where
     it goes. ``effect`` is a function of the entity and the turn, run after its message
@@ -181,41 +169,43 @@ class Reply:
     The machine gives every state that takes a turn an ``ON_REPLY`` edge to itself.
     """
 
-    def __init__(self, *, leaves: Iterable = (), schema: type[Turn] = Turn,
+    def __init__(self, *, leaves: Iterable = (), suppresses=None, hands_over=None, schema: type[Turn] = Turn,
                  effect: Callable[[object, Turn], None] | None = None):
         if not (isinstance(schema, type) and issubclass(schema, Turn)):
             raise TypeError(f"schema= must be a subclass of Turn, got {schema!r}")
         if effect is not None and not callable(effect):
             raise TypeError(f"effect= must be a function, got {effect!r}")
         self.leaves = tuple(leaves)
+        self.suppresses = suppresses
+        self.hands_over = hands_over
         self.schema = schema
         self.effect = effect
-        self.for_a_person = FOR_A_PERSON in schema.model_fields
         self._turns: dict = {}
 
     def takes(self, state) -> bool:
         """Whether an entity in *state* is answered by a turn."""
-        return not state.is_final and not any(names(left, state) for left in self.leaves)
+        return not state.is_final and not any(names(left, state) for left in (*self.leaves, self.hands_over))
 
-    def turn(self, state, ends: tuple) -> ModelTurn:
-        """The `Decide` that takes the turn in *state*, which may end in one of *ends*."""
-        if (state, ends) not in self._turns:
+    def turn(self, state, others: tuple) -> ModelTurn:
+        """The `Decide` that takes the turn in *state*, which may move them to one of *others*."""
+        if (state, others) not in self._turns:
             from openoutsend.core.agents.prompt import render
 
-            asks = render("reply_turn.j2", state=state.value, for_a_person=self.for_a_person, ends=bool(ends))
-            self._turns[state, ends] = ModelTurn(
+            asks = render("reply_turn.j2", state=state.value, moves=bool(others))
+            self._turns[state, others] = ModelTurn(
                 asks=asks,
-                offers=lambda targets: (state, *ends),
+                offers=lambda targets: (state, *others),
                 prompt=lambda entity: f"## Decide now\n\n{_how_to_answer(entity, state)}",
                 agent=Agent(None, output_type=_turn_schema(state, self.schema),
                             instructions=asks, defer_model_check=True),
                 effect=lambda entity, turn: self._taken(entity, turn, state),
             )
-        return self._turns[state, ends]
+        return self._turns[state, others]
 
     def _taken(self, entity, turn: Turn, state) -> None:
-        """Do what *turn* says in *state*: name the message it is about, then stop,
-        leave it for a person, answer, or let the entity go."""
+        """Do what *turn* says in *state*: name the message it is about, then answer it, or
+        settle it for the state the entity goes to."""
+        from openoutsend.emails.contacts import close
         from openoutsend.machines.machine import running
 
         machine = running()
@@ -226,10 +216,12 @@ class Reply:
         if message is None:
             raise OutsendError(f"{machine.entity_name(entity)} has no message waiting for an answer")
         turn.answering = message.pk
-        if turn.stop:
-            machine.stop(entity)
-        elif turn.to == state and not left_for_a_person(turn):
+        if turn.to == state:
             machine.answer(entity, turn.message, prompt=_how_to_answer(entity, state))
+        elif not names(self.hands_over, turn.to):
+            close(message)
+        if names(self.suppresses, turn.to):
+            machine.stop(entity)
         if self.effect is not None:
             self.effect(entity, turn)
 
@@ -242,10 +234,10 @@ class ReplyFirst(Handler):
 
     reads_only = True
 
-    def __init__(self, reply: Reply, state, ends: tuple):
+    def __init__(self, reply: Reply, state, others: tuple):
         self.reply = reply
         self.state = state
-        self.ends = ends
+        self.others = others
 
     def run(self, entity, targets: tuple):
         from openoutsend.machines.machine import running
@@ -253,7 +245,7 @@ class ReplyFirst(Handler):
         machine = running()
         if not machine.person(entity).may_answer or machine.incoming(entity) is None:
             return self.state.handler
-        return self.reply.turn(self.state, self.ends)
+        return self.reply.turn(self.state, self.others)
 
     @property
     def label(self) -> str:
@@ -340,13 +332,6 @@ def written_out(entity, prompt: str) -> str:
     return f"{machine.frame(entity)}\n\n## Everything so far\n\n{so_far}\n\n{prompt}"
 
 
-def left_for_a_person(turn) -> bool:
-    """Whether *turn*, or a logged decision, left their message for a person."""
-    if isinstance(turn, dict):
-        return bool(turn.get(FOR_A_PERSON))
-    return bool(getattr(turn, FOR_A_PERSON, False))
-
-
 def names(name, state) -> bool:
     """Whether *name* (a state, its stored value or its name) is *state*."""
     return name in (state, state.value, state.name)
@@ -361,19 +346,15 @@ def _how_to_answer(entity, state) -> str:
 
 
 def _turn_schema(state, schema: type[Turn]) -> type[Turn]:
-    """*schema* for a turn taken in *state*, refusing one that stays with nothing to send
-    and no reason for it."""
+    """*schema* for a turn taken in *state*, refusing one that stays with nothing to send."""
 
-    def sends_or_says_why_not(self):
-        left = left_for_a_person(self)
-        if left and self.to != state:
-            raise ValueError(f"`to` stays {state.value} when the message is left for a person")
-        if self.to == state and not (self.stop or left) and not (self.message or "").strip():
+    def staying_sends(self):
+        if self.to == state and not (self.message or "").strip():
             raise ValueError(f"message is required when `to` is {state.value}")
         return self
 
     return create_model(
         schema.__name__,
         __base__=schema,
-        __validators__={"sends_or_says_why_not": model_validator(mode="after")(sends_or_says_why_not)},
+        __validators__={"staying_sends": model_validator(mode="after")(staying_sends)},
     )

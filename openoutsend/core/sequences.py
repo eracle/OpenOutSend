@@ -217,7 +217,8 @@ class ReplyPrompt:
 
 BUILT_IN_REPLY = ReplyPrompt(
     path=PROMPTS_DIR / "deal_reply.j2", template=f"{LIBRARY}/deal_reply.j2", templates=Templates(PROMPTS_DIR))
-"""How a sequence with no reply file of its own answers: when a deal ends, and why."""
+"""How a sequence with no reply file of its own answers. When each ending is chosen is in the
+descriptions of the deal's final states (``leads/lifecycle.ENDINGS``)."""
 
 
 @dataclass(frozen=True)

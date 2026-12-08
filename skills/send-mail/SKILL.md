@@ -92,7 +92,7 @@ would report `send 5` as falling short at three of five — it is the same endin
 inverted, so prefer `all` to typing a count that goes stale as you type it.
 
 **Every step of a sequence goes on its day, whether or not the lead wrote back.** After the last one
-the deal is over, outcome `sent`, unless the install holds conversations (`OUTSEND_CONVERSATIONS=on`):
+the deal is over, in the state `sent`, unless the install holds conversations (`OUTSEND_CONVERSATIONS=on`):
 then it rests in its conversation, where a reply is answered, one that arrived during the steps
 included. Five working days of silence close it as `unresponsive` (Monday–Friday, or every day with
 `OUTSEND_ENFORCE_WEEKEND_PAUSE=off`); a folder's own `reply-<days>d.j2` sets another
@@ -137,8 +137,8 @@ stored). When a lead in their conversation has written back, the
 `draft_pending` is theirs, with `"step": "reply"`, their line's own fields as `fields`, and the whole
 thread followed by how to answer it as `prompt`. Answer with `--body` alone; it goes in their thread
 at once, exempt from the send clocks. Ending the conversation is not an answer this takes — tell the
-operator, who ends it with `agfsm fire deal-<sequence>:<id> --answer '{"to":
-"completed", "outcome": "…"}'`.
+operator, who ends it with `agfsm fire deal-<sequence>:<id> --answer <ending>` (`not_interested`,
+`converted`, …; `unsubscribed` for someone who asks to be left alone).
 
 **Don't pass `--agent-draft` unless you intend to answer every `draft_pending` it raises** — a bare
 `outsend send` uses `AI_MODEL` and writes every opener and step itself, which is the right default for

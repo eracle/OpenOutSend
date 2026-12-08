@@ -260,13 +260,13 @@ def stop_mailing(address: str, enhanced_status: str) -> int:
     and mean the same thing to the receiver, and the only difference between them is
     which door the answer came back through.
     """
-    from openoutsend.leads.models import Outcome
+    from openoutsend.leads.models import Suppression
     from openoutsend.leads.suppression import suppress_email
 
     return suppress_email(
         address,
         reason=f"undeliverable ({enhanced_status})",
-        outcome=Outcome.UNDELIVERABLE,
+        cause=Suppression.Cause.UNDELIVERABLE,
     )
 
 
