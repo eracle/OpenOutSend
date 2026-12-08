@@ -175,12 +175,15 @@ def _honour_opt_out(message: Message, reason: str) -> None:
     """Suppress the address this opt-out came from, for good.
 
     Enforcement is address-level and terminal: the list outlives the deals it ends,
-    so no later ingest can resurrect somebody who asked to stop.
+    so no later ingest can resurrect somebody who asked to stop. The message is closed:
+    the stop is what answers it, so nobody is owed more.
     """
+    from openoutsend.emails.contacts import close
     from openoutsend.leads.suppression import suppress_email
 
     if not message.from_address:
         return
     ended = suppress_email(message.from_address, reason=reason)
+    close(message)
     logger.info("project: opt-out from %s — %d open deal(s) ended",
                 message.from_address, ended)

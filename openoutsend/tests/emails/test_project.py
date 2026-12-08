@@ -6,11 +6,13 @@ rows against 590 sends, so capacity ramped while the domain bounced itself onto 
 blocklist. And an NDR read as a conversation had the agent apologise to a dead
 address twice.
 """
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 import pytest
 
 from openoutsend.emails.classify import classify_pending
+from openoutsend.emails.contacts import owed_addresses
 from openoutsend.emails.models import DeliveryEvent, Kind, Message
 from openoutsend.emails.project import asks_to_stop, project_pending
 from openoutsend.emails.sync import mirror
@@ -228,6 +230,18 @@ class TestTheOptOutWord:
         assert Suppression.objects.get().reason == 'replied "stop"'
         deal.refresh_from_db()
         assert deal.state == UNSUBSCRIBED
+
+    def test_the_stop_is_its_answer_and_what_they_write_later_waits_for_one(self):
+        box = _box()
+        maillog.outbound(box, to="p@corp.com", message_id=ROOT,
+                         sent_at=datetime(2026, 3, 1, tzinfo=UTC))  # before the replies' own date
+
+        assert self._they_reply(box, "stop").closed_at is not None
+        assert owed_addresses() == set()
+
+        _pass(box, message(8, to=SENDER, sender="p@corp.com", references=f"<{ROOT}>",
+                           message_id="<later@corp.com>", body="Did you delete my data?"))
+        assert owed_addresses() == {"p@corp.com"}
 
     def test_it_ends_every_open_deal_of_the_address(self):
         box = _box()

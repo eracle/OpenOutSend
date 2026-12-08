@@ -218,12 +218,13 @@ class Reply:
         turn.answering = message.pk
         if turn.to == state:
             machine.answer(entity, turn.message, prompt=_how_to_answer(entity, state))
-        elif not names(self.hands_over, turn.to):
+        if self.effect is not None:
+            self.effect(entity, turn)
+        # After the effect: one that raises writes no move, and their message must still wait.
+        if turn.to != state and not names(self.hands_over, turn.to):
             close(message)
         if names(self.suppresses, turn.to):
             machine.stop(entity)
-        if self.effect is not None:
-            self.effect(entity, turn)
 
 
 class ReplyFirst(Handler):

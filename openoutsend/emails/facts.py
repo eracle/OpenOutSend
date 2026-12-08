@@ -29,7 +29,7 @@ Two calls to the install's model at most:
    events, and they are applied by id. A contradiction leaves only the newer fact. An
    empty list takes the extracted facts as they are.
 
-Both calls bind ``[Me]`` to the operator's name, so "Hi Ercole" in a reply never
+Both calls bind ``[Me]`` to the operator's name, so "Hi Sam" in a reply never
 becomes a fact about the person who wrote it, and a stored fact that got it wrong is
 deleted on the next pass.
 

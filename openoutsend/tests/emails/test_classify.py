@@ -143,6 +143,19 @@ class TestRereading:
         row.refresh_from_db()
         assert row.processed_at is None
 
+    def test_mail_that_opened_a_thread_a_machine_keeps_is_a_reply(self):
+        """The host knew the sender and kept their thread: no re-run files it away again."""
+        box = _box()
+        _, raw = message(7, to=SENDER, sender="customer@else.com")
+        msg = parsing.parse(raw)
+        row = record(box, msg, parsing.message_id_of(msg, raw), raw, folder="resend")
+        assert classify(row) == Kind.UNRELATED
+
+        row.thread.machine, row.thread.entity = "customer", "1"
+        row.thread.save(update_fields=["machine", "entity"])
+
+        assert classify(row) == Kind.HUMAN_REPLY
+
     def test_a_row_with_no_bytes_keeps_the_verdict_it_was_written_with(self):
         """Backfilled history: you cannot re-read what was never kept."""
         box = _box()

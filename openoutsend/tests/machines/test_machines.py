@@ -916,6 +916,19 @@ def test_an_effect_that_raises_writes_no_move(make):
     assert requests.state_of(1) is requests.states.reminding
 
 
+def test_their_message_still_waits_while_the_effect_runs(make):
+    """A machine whose state is kept outside this store has nothing to undo a close with."""
+    waiting = []
+    requests = make(reply=Reply(
+        effect=lambda request, decision: waiting.append(contacts.owed_an_answer(ASKER))))
+    theirs = they_wrote(asked(requests))
+
+    requests.fire(1, answer={"to": "accepted"})
+
+    assert waiting == [theirs]
+    assert contacts.owed_an_answer(ASKER) is None
+
+
 # ── A reply in every state ──
 
 

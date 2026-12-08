@@ -184,8 +184,8 @@ GRACE_DAYS = 2
 #
 # **The cap is declared, not measured.** The warm ramp exists because a box's
 # reputation is its own; a Resend domain sends from Resend's warmed pool, and there is
-# no Sent folder to measure. 50 a day is what the sequences it was built for need
-# (openoutreach-docs ``marketing/pricing.md`` §3), and ``OUTSEND_DAILY_CAP`` moves it.
+# no Sent folder to measure. 50 a day suits a small sequence, and ``OUTSEND_DAILY_CAP``
+# moves it.
 # Spacing and the sending window still apply: a recipient reads the hour either way.
 # ----------------------------------------------------------------------
 TRANSPORT_MAILBOX = "mailbox"
