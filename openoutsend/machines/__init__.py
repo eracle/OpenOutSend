@@ -48,8 +48,9 @@ turn goes ahead of every state's own handler.
 **A reply is answered in whatever state they are**: they stay there (a move from the state
 to itself), or the turn takes one of the state's ``ON_REPLY`` edges. Leaving them alone and
 handing them to a person are states too (``Reply(suppresses=, hands_over=)``): where someone
-is, is read from their state and nothing else. An email moves them to the next state as it goes, so whoever
-answers one writes from the state after it.
+is, is read from their state and nothing else. In the states ``Reply(silent=)`` names, a message
+that needs no answer is closed and nothing is sent. An email moves them to the next state as it
+goes, so whoever answers one writes from the state after it.
 
 **No state is a conversation.** What ties the emails to one person together is their
 contact, one per product: its timeline and its facts (`emails/contacts.py`,

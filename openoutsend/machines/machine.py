@@ -319,9 +319,12 @@ class MailMachine(Machine):
 def _check_reply(states: type[States], reply: Reply, folder: Folder | None) -> None:
     """Every state the reply names is the machine's, and each state that takes a turn has a
     file to answer from."""
-    for named in (*reply.leaves, reply.suppresses, reply.hands_over):
+    for named in (*reply.leaves, reply.suppresses, reply.hands_over, *reply.silent):
         if named is not None and not any(names(named, state) for state in states):
             raise MachineError(f"reply= names {named!r}, which is not a state of {states.__name__}")
+    for state in states:
+        if reply.may_stay_silent(state) and not reply.takes(state):
+            raise MachineError(f"silent= names {state.name}, which takes no reply turn")
     for value in folder.state_replies if folder else ():
         if not any(state.value == value and reply.takes(state) for state in states):
             raise MachineError(f"{value}.reply.j2 answers in {value!r}, which is not a state of "

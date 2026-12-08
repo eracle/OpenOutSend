@@ -218,7 +218,7 @@ class Message(models.Model):
     # (``emails/facts.py``). NULL = not read into them yet.
     facts_read_at = models.DateTimeField(null=True, blank=True)
     # A turn of theirs only: when it was settled with no answer (``contacts.close``), by a
-    # person or by a reply turn that moved them on. NULL = an answer is what settles it.
+    # person or by a reply turn that sent nothing. NULL = an answer is what settles it.
     closed_at = models.DateTimeField(null=True, blank=True)
     owner = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,

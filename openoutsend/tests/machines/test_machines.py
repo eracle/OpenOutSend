@@ -13,6 +13,8 @@ from unittest.mock import patch
 import pytest
 from agentic_fsm import Decision, FinalState, InitialState, Machine, MachineError, State, States, TransitionError
 from django.utils import timezone
+from pydantic_ai.messages import ModelResponse, ToolCallPart
+from pydantic_ai.models.function import FunctionModel
 
 from openoutsend.core.sequences import SequenceError
 from openoutsend.emails import contacts
@@ -879,6 +881,47 @@ def test_a_turns_own_field_is_validated_and_logged_with_its_move(make):
     assert move.decision == turn(reply, to="accepted", country="Italy")
 
 
+def no_second_question(request, decision):
+    return "they were asked already" if decision.message and request.says.get("asked") else None
+
+
+def test_a_turn_refused_for_this_entity_is_sent_back_to_the_model_with_the_reason(make, table):
+    requests = make(reply=Reply(refuses=no_second_question))
+    table["1"].says = {"asked": True}
+    reply = they_wrote(asked(requests))
+    heard = []
+
+    def model(messages, info):
+        (tool,) = info.output_tools
+        if "to" not in tool.parameters_json_schema["properties"]:
+            return ModelResponse(parts=[ToolCallPart(tool.name, {})])
+        heard.append(str(messages[-1]))
+        first = {"to": "reminding", "message": "Which regions?"}
+        return ModelResponse(parts=[ToolCallPart(tool.name, first if len(heard) == 1 else {"to": "accepted"})])
+
+    with patch("openoutsend.core.llm.get_llm_model", return_value=FunctionModel(model)):
+        move = requests.fire(1)
+
+    assert move.decision == turn(reply, to="accepted")
+    assert "they were asked already" in heard[1]
+    assert len(sent()) == 1
+
+
+def test_a_sessions_turn_refused_for_this_entity_sends_and_writes_nothing(make, table):
+    requests = make(reply=Reply(refuses=no_second_question))
+    thread = asked(requests)
+    they_wrote(thread)
+    answer = {"to": "reminding", "message": "Which regions?"}
+
+    table["1"].says = {"asked": True}
+    with pytest.raises(OutsendError, match="they were asked already"):
+        requests.fire(1, answer=answer)
+    assert len(sent()) == 1
+
+    table["1"].says = {}
+    assert requests.fire(1, answer=answer).to_state == "reminding"
+
+
 def test_the_effect_runs_for_a_turn_that_stays_after_its_message_is_sent(make, table):
     seen = []
     requests = make(reply=Reply(
@@ -1199,6 +1242,56 @@ def test_an_answer_closes_nothing(requests):
     assert theirs.closed_at is None
 
 
+@pytest.mark.parametrize("message", [None, "", "  "])
+def test_a_turn_may_stay_silent_where_the_machine_allows_it(make, message):
+    requests = make(reply=Reply(silent=("reminding",)))
+    theirs = they_wrote(asked(requests), body="👍")
+
+    with model_saying(to="reminding", message=message):
+        (move,) = requests.progress(1)
+
+    theirs.refresh_from_db()
+    assert (move.from_state, move.to_state) == ("reminding", "reminding")
+    assert move.decision == turn(theirs, to="reminding", message=message)
+    assert theirs.closed_at is not None
+    assert len(sent()) == 1
+    assert contacts.owed_an_answer(ASKER) is None
+    with later(days=5):
+        assert requests.due() == ["1"]
+
+
+def test_a_turn_that_may_stay_silent_still_answers(make):
+    requests = make(reply=Reply(silent=("reminding",)))
+    theirs = they_wrote(asked(requests))
+
+    requests.fire(1, answer={"to": "reminding", "message": "Which regions?"})
+
+    theirs.refresh_from_db()
+    assert theirs.closed_at is None
+    assert sent()[-1].body_text == "Which regions?"
+
+
+def test_their_message_still_waits_when_the_effect_of_a_silent_turn_raises(make):
+    def fail(request, decision):
+        raise OSError("disk full")
+
+    requests = make(reply=Reply(silent=("reminding",), effect=fail))
+    theirs = they_wrote(asked(requests))
+
+    with pytest.raises(OSError, match="disk full"):
+        requests.fire(1, answer="reminding")
+
+    assert contacts.owed_an_answer(ASKER) == theirs
+
+
+@pytest.mark.parametrize(("silent", "told"), [("reminding", True), ("held", False)])
+def test_only_a_state_that_may_stay_silent_is_told_so(make, silent, told):
+    requests = make(reply=Reply(silent=(silent,)))
+    they_wrote(asked(requests))
+
+    assert ("needs no answer" in requests.brief(1).instructions[0]) is told
+
+
 def test_a_closed_message_holds_nothing_and_a_newer_one_is_owed_its_own_answer(requests):
     thread = asked(requests)
     theirs = they_wrote(thread, body="Thanks!")
@@ -1377,6 +1470,8 @@ def test_what_a_wait_or_a_reply_runs_must_be_a_function():
         Wait(rests=timedelta(days=1), then="close it")
     with pytest.raises(TypeError, match="effect= must be a function"):
         Reply(effect="record it")
+    with pytest.raises(TypeError, match="refuses= must be a function"):
+        Reply(refuses="twice")
     with pytest.raises(TypeError, match="schema= must be a subclass of Turn"):
         Reply(schema=dict)
 
@@ -1411,6 +1506,10 @@ def test_a_reply_leaves_only_the_machines_states(make):
         make(reply=Reply(suppresses="nowhere"))
     with pytest.raises(MachineError, match="reply= names 'nowhere'"):
         make(reply=Reply(hands_over="nowhere"))
+    with pytest.raises(MachineError, match="reply= names 'nowhere'"):
+        make(reply=Reply(silent=("nowhere",)))
+    with pytest.raises(MachineError, match="silent= names held, which takes no reply turn"):
+        make(reply=Reply(leaves=("held",), silent=("held",)))
 
 
 def test_every_state_that_takes_a_turn_has_a_file_to_answer_from(table, tmp_path):

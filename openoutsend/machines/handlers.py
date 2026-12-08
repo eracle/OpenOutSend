@@ -44,7 +44,8 @@ ON_REPLY = OnReply()
 
 
 class Turn(Decision):
-    """One turn taken when they write: answer and stay, or move to another state.
+    """One turn taken when they write: answer and stay, stay with nothing sent where the
+    machine allows it (``Reply(silent=)``), or move to another state.
 
     Where they are is said by ``to`` alone. A machine whose turn carries more (why
     nothing was sent) declares a subclass with the fields it adds (``Reply(schema=)``);
@@ -162,23 +163,36 @@ class Reply:
     message owed an answer, so no automated email goes to them until that person has given
     it or closed the message. It takes no reply turn: what they write there joins the first.
 
+    ``silent`` are the states where a turn may stay and send nothing, for a message that
+    needs no answer (thanks, a thumbs up). Their message is closed, as by a move to another
+    state. In any other state a turn that stays with no message is refused.
+
     ``schema`` is the turn's own ``Turn`` subclass, for one that says more than where
-    it goes. ``effect`` is a function of the entity and the turn, run after its message
-    is sent and before its move is written.
+    it goes. ``refuses`` is a function of the entity and the turn that returns why this
+    entity can't be given that turn, or ``None``: what a schema, which doesn't know the
+    entity, can't check. The model is told why and decides again; nothing was sent. It is
+    called while the model runs, in an event loop, where Django refuses a query: it reads
+    what the entity already holds.
+    ``effect`` is a function of the entity and the turn, run after its message is sent and
+    before its move is written.
 
     The machine gives every state that takes a turn an ``ON_REPLY`` edge to itself.
     """
 
-    def __init__(self, *, leaves: Iterable = (), suppresses=None, hands_over=None, schema: type[Turn] = Turn,
+    def __init__(self, *, leaves: Iterable = (), suppresses=None, hands_over=None, silent: Iterable = (),
+                 schema: type[Turn] = Turn, refuses: Callable[[object, Turn], str | None] | None = None,
                  effect: Callable[[object, Turn], None] | None = None):
         if not (isinstance(schema, type) and issubclass(schema, Turn)):
             raise TypeError(f"schema= must be a subclass of Turn, got {schema!r}")
-        if effect is not None and not callable(effect):
-            raise TypeError(f"effect= must be a function, got {effect!r}")
+        for name, function in (("refuses", refuses), ("effect", effect)):
+            if function is not None and not callable(function):
+                raise TypeError(f"{name}= must be a function, got {function!r}")
         self.leaves = tuple(leaves)
         self.suppresses = suppresses
         self.hands_over = hands_over
+        self.silent = tuple(silent)
         self.schema = schema
+        self.refuses = refuses
         self.effect = effect
         self._turns: dict = {}
 
@@ -186,18 +200,24 @@ class Reply:
         """Whether an entity in *state* is answered by a turn."""
         return not state.is_final and not any(names(left, state) for left in (*self.leaves, self.hands_over))
 
+    def may_stay_silent(self, state) -> bool:
+        """Whether a turn in *state* may stay there with nothing sent."""
+        return any(names(silent, state) for silent in self.silent)
+
     def turn(self, state, others: tuple) -> ModelTurn:
         """The `Decide` that takes the turn in *state*, which may move them to one of *others*."""
         if (state, others) not in self._turns:
             from openoutsend.core.agents.prompt import render
 
-            asks = render("reply_turn.j2", state=state.value, moves=bool(others))
+            silent = self.may_stay_silent(state)
+            asks = render("reply_turn.j2", state=state.value, moves=bool(others), silent=silent)
             self._turns[state, others] = ModelTurn(
                 asks=asks,
                 offers=lambda targets: (state, *others),
                 prompt=lambda entity: f"## Decide now\n\n{_how_to_answer(entity, state)}",
-                agent=Agent(None, output_type=_turn_schema(state, self.schema),
+                agent=Agent(None, output_type=self.schema if silent else _answering(state, self.schema),
                             instructions=asks, defer_model_check=True),
+                refuses=self.refuses,
                 effect=lambda entity, turn: self._taken(entity, turn, state),
             )
         return self._turns[state, others]
@@ -215,13 +235,17 @@ class Reply:
             raise OutsendError(f"{machine.person(entity).address} is on the suppression list")
         if message is None:
             raise OutsendError(f"{machine.entity_name(entity)} has no message waiting for an answer")
+        # The model's turn was checked as it was made; a session's is checked here.
+        if self.refuses is not None and (why := self.refuses(entity, turn)):
+            raise OutsendError(why)
         turn.answering = message.pk
-        if turn.to == state:
+        answers = turn.to == state and bool((turn.message or "").strip())
+        if answers:
             machine.answer(entity, turn.message, prompt=_how_to_answer(entity, state))
         if self.effect is not None:
             self.effect(entity, turn)
         # After the effect: one that raises writes no move, and their message must still wait.
-        if turn.to != state and not names(self.hands_over, turn.to):
+        if not answers and not names(self.hands_over, turn.to):
             close(message)
         if names(self.suppresses, turn.to):
             machine.stop(entity)
@@ -264,14 +288,18 @@ class ModelTurn(Decide):
     ``asks`` is the agent's own instructions, which say what the turn decides.
     ``offers`` is a function of the state's targets that returns what the turn may
     choose, and ``logs`` turns what the model returned into what the move keeps.
+    ``refuses`` is a function of the entity and what the model returned: why it is sent
+    back to decide again, or ``None``.
     """
 
     def __init__(self, *, asks: str, offers: Callable[[tuple], tuple],
-                 logs: Callable[[Decision], Decision] | None = None, **options):
+                 logs: Callable[[Decision], Decision] | None = None,
+                 refuses: Callable[[object, Decision], str | None] | None = None, **options):
         super().__init__(**options)
         self.asks = asks
         self.offers = offers
         self.logs = logs
+        self.refuses = refuses
 
     @property
     def decided_by(self) -> str:
@@ -289,6 +317,8 @@ class ModelTurn(Decide):
 
         machine = running()
         machine.bring_facts_up_to_date(entity)
+        if self.refuses is not None:
+            schema = _refusing(schema, entity, self.refuses)
         # The frame goes ahead of the agent's own instructions, which say what the turn decides.
         framed = [machine.frame(entity), self.asks]
         with self.agent.override(instructions=framed):
@@ -346,7 +376,22 @@ def _how_to_answer(entity, state) -> str:
     return machine.folder.reply_in(state).render(**machine.person(entity).variables)
 
 
-def _turn_schema(state, schema: type[Turn]) -> type[Turn]:
+def _refusing(schema: type[Decision], entity, refuses: Callable[[object, Decision], str | None]) -> type[Decision]:
+    """*schema* for a decision about *entity*, refusing one *refuses* gives a reason against."""
+
+    def is_allowed(self):
+        if why := refuses(entity, self):
+            raise ValueError(why)
+        return self
+
+    return create_model(
+        schema.__name__,
+        __base__=schema,
+        __validators__={"is_allowed": model_validator(mode="after")(is_allowed)},
+    )
+
+
+def _answering(state, schema: type[Turn]) -> type[Turn]:
     """*schema* for a turn taken in *state*, refusing one that stays with nothing to send."""
 
     def staying_sends(self):

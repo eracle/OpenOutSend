@@ -1,10 +1,14 @@
 {# What a reply's turn decides (machines/handlers.py), after the frame. `state` is where they
-   are, `moves` whether the turn may move them to another state. #}
+   are, `moves` whether the turn may move them to another state, `silent` whether it may stay
+   with nothing sent. #}
 ## Your move
 
 They wrote, and their newest message has no answer yet. Read the messages so far, then the instructions that come last, and decide the next move.
 
 - To answer, set `to` to `{{ state }}` and write `message`: a short message as described under How to Write, with no subject line and no signature. They stay where they are.
+{% if silent %}
+- When what they wrote needs no answer, set `to` to `{{ state }}` and write no message. They stay where they are, and nothing is sent.
+{% endif %}
 {% if moves %}
 - When the description of another state fits what they wrote, set `to` to that state and write no message. Nothing is sent then.
 {% endif %}
