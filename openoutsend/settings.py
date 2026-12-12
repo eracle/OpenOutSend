@@ -41,7 +41,7 @@ DATABASES = {"default": defaults.database()}
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
-# Stored UTC, rendered in the operator's own zone wherever a day matters — the send
-# cap and the sending window both count from *their* midnight, not the server's.
+# Stored UTC, read in the lead's zone, or the operator's, wherever the hour matters (the
+# sending window). The send cap counts the last 24 hours and reads no zone.
 USE_TZ = True
 TIME_ZONE = "UTC"

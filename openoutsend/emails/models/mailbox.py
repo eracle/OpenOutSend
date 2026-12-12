@@ -2,24 +2,18 @@
 """Mailbox: one SMTP sending inbox, imported from the provider's creds export."""
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+
 from django.db import models
 from django.utils import timezone
 
 from openoutsend.core.conf import WARM_FLOOR_SENDS
 from openoutsend.core.encryption import EncryptedTextField
-from openoutsend.core.sending_window import operator_timezone
 
-
-def _local_midnight():
-    """Start of today where the operator is — the horizon every per-day ledger counts from.
-
-    The operator's zone, not the server's UTC, because the day is now a *window*: an
-    operator in New York has their UTC midnight at 19:00, an hour before the window
-    shuts, so a UTC ledger would reset the daily cap inside the working day and hand
-    each box a fresh allowance for its last hour.
-    """
-    return timezone.localtime(timezone.now(), operator_timezone()).replace(
-        hour=0, minute=0, second=0, microsecond=0)
+# What "today" is to a box's cap and to a receiver's pause: the last 24 hours, whatever
+# the clock says. A midnight would be somebody's, and one that falls inside a lead's
+# sending window hands the box a second allowance in the same working day.
+LEDGER_PERIOD = timedelta(hours=24)
 
 
 class MailboxQuerySet(models.QuerySet):
@@ -156,7 +150,7 @@ class Mailbox(models.Model):
     # its own previous value, so the number is a rung on a ramp rather than a
     # reading: a box connected an hour ago is not trusted with volume, and neither
     # is one whose Sent folder is full of a human's own mail. Enforced at send
-    # time, per box (counts this box's outgoing messages since midnight).
+    # time, per box (counts this box's first contacts over the last 24 hours).
     # Persisted rather than derived on demand because reading it costs an IMAP
     # round trip and the send path consults it constantly. The default is the
     # floor, not a working volume: it applies to a box that has never been
@@ -184,24 +178,32 @@ class Mailbox(models.Model):
         return self.from_address or self.username
 
     def paused_today(self) -> bool:
-        """True when a receiver verdict has stopped this box for the rest of today.
+        """True when a receiver verdict has stopped this box in the last 24 hours.
 
         The receiver's own word beats our measurement: a ``550 5.4.5`` is Gmail
         stating the real ceiling, which no amount of Sent-folder history could
-        have discovered. Resets at midnight because that is the horizon the
-        verdicts describe.
+        have discovered. It holds the box for as long as the cap counts a send.
         """
+        return self._last_pause() is not None
+
+    def _last_pause(self) -> datetime | None:
+        """When a receiver last paused this box, within the last 24 hours."""
         from openoutsend.emails.delivery_policy import PAUSING_RESPONSES
         from openoutsend.emails.models.maillog import DeliveryEvent
 
         return DeliveryEvent.objects.filter(
             message__mailbox=self,
-            occurred_at__gte=_local_midnight(),
+            occurred_at__gt=timezone.now() - LEDGER_PERIOD,
             response__in=PAUSING_RESPONSES,
-        ).exists()
+        ).aggregate(last=models.Max("occurred_at"))["last"]
 
     def sent_today(self, sequence: str | None = None) -> int:
-        """People this box has *first contacted* since local midnight — the cap ledger.
+        """People this box has *first contacted* in the last 24 hours — the cap ledger.
+        See ``_first_contacts`` for what counts."""
+        return len(self._first_contacts(sequence))
+
+    def _first_contacts(self, sequence: str | None = None) -> list[datetime]:
+        """When each of the last 24 hours' first contacts left this box, oldest first.
 
         With *sequence*, a resend box counts that sequence's first contacts alone: its
         cap is a budget each run declares (``OUTSEND_DAILY_CAP``), not a reputation the
@@ -209,7 +211,7 @@ class Mailbox(models.Model):
         cap is measured off its own Sent folder, so it counts everything it sent.
 
         Counts each of the box's threads by its **first** outgoing message and keeps
-        the ones that begin today. So a reply inside a thread opened yesterday is free.
+        the ones that begin in the period. So a reply inside an older thread is free.
         Scoped to threads that actually belong to a deal — a message sent outside the
         cold-email flow (a test fixture, a future feature) must not spend the cap of a
         conversation that was never opened.
@@ -222,27 +224,25 @@ class Mailbox(models.Model):
         the box. Derived rather than incremented, so there is nothing to drift after
         a crash.
         """
-        from django.db.models import Min
-
         from openoutsend.emails.models.maillog import Direction, Message
         from openoutsend.leads.models import Deal
 
-        opened_today = (
+        opened_at = dict(
             Message.objects
             .filter(mailbox=self, direction=Direction.OUTBOUND, thread__isnull=False)
             .values("thread_id")
-            .annotate(first_sent=Min("sent_at"))
-            .filter(first_sent__gte=_local_midnight())
-            .values_list("thread_id", flat=True)
+            .annotate(first_sent=models.Min("sent_at"))
+            .filter(first_sent__gt=timezone.now() - LEDGER_PERIOD)
+            .values_list("thread_id", "first_sent")
         )
-        deals = Deal.objects.filter(thread_id__in=list(opened_today))
+        deals = Deal.objects.filter(thread_id__in=list(opened_at))
         if sequence is not None and self.is_resend:
             deals = deals.filter(sequence=sequence)
-        return deals.count()
+        return sorted(opened_at[thread] for thread in deals.values_list("thread_id", flat=True))
 
     def headroom_today(self, sequence: str | None = None) -> int:
-        """Sends this box has left today before hitting its capacity — for *sequence*
-        alone on a resend box (``sent_today``).
+        """Sends this box has left before hitting its capacity — for *sequence* alone on
+        a resend box (``sent_today``).
 
         Zero once the receiver has paused the box, whatever the measurement says.
         """
@@ -250,8 +250,27 @@ class Mailbox(models.Model):
             return 0
         return max(0, self.capacity() - self.sent_today(sequence))
 
+    def headroom_at(self, sequence: str | None = None) -> datetime | None:
+        """When this box next has headroom for *sequence*, or ``None`` when it has some now.
+
+        A first contact is given back 24 hours after it left, and a pause lifts 24 hours
+        after the verdict. A box whose capacity is zero has nothing to wait for but a new
+        measurement, so it is asked about a day from now.
+        """
+        waits = []
+        if (paused := self._last_pause()) is not None:
+            waits.append(paused + LEDGER_PERIOD)
+        capacity, sent = self.capacity(), self._first_contacts(sequence)
+        if capacity <= 0:
+            waits.append(timezone.now() + LEDGER_PERIOD)
+        elif len(sent) >= capacity:
+            # Over capacity (a cap that fell), one leaving is not enough: wait for the
+            # contact whose leaving brings the count under it.
+            waits.append(sent[len(sent) - capacity] + LEDGER_PERIOD)
+        return max(waits, default=None)
+
     def capacity(self) -> int:
-        """First contacts this box may make today.
+        """First contacts this box may make in 24 hours.
 
         A mailbox's is measured (``daily_limit``, ``emails/warmth.py``), or the rail
         when the ramp is off; a resend box has nothing to measure, so its cap is the

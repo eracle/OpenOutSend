@@ -23,8 +23,8 @@ the one onboarding answer into a zone, and countries spanning several zones (US,
 AU, ES) get the first one the table lists. An operator for whom that first zone is
 wrong — the Canary Islands are an hour behind Madrid — names theirs in
 ``OUTSEND_OPERATOR_TIMEZONE``, which wins over the country. The operator's zone is
-the fallback for a lead with none, and it also draws the midnight every daily cap
-counts from (``emails/models/mailbox._local_midnight``).
+the fallback for a lead with none. The daily cap reads no zone: it counts the last
+24 hours (``emails/models/mailbox.LEDGER_PERIOD``).
 """
 from __future__ import annotations
 

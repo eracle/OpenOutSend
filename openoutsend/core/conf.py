@@ -251,8 +251,8 @@ MEAN_SEND_INTERVAL_SECONDS = MIN_SEND_INTERVAL_SECONDS + (
 #
 # The window is the recipient's: a line that carries `timezone` (an IANA name the
 # producer chose) is sent inside 08:00–20:00 there, and one without it inside the
-# operator's (``sending_window.lead_timezone``). The daily cap still rolls at the
-# operator's midnight.
+# operator's (``sending_window.lead_timezone``). The daily cap reads no clock: it
+# counts the last 24 hours (``emails/models/mailbox.LEDGER_PERIOD``).
 # ----------------------------------------------------------------------
 SEND_WINDOW_START_HOUR = 8   # inclusive — no first email before 08:00 local
 SEND_WINDOW_END_HOUR = 20    # exclusive — none from 20:00 on

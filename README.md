@@ -400,7 +400,7 @@ are not fields: a box is connected once and kept in the store, the operator is a
 
 | | |
 | --- | --- |
-| `OUTSEND_OPERATOR_COUNTRY` | ISO 3166 alpha-2; resolves the operator's clock — the sending window for a lead with no `timezone`, and the midnight the daily cap rolls at |
+| `OUTSEND_OPERATOR_COUNTRY` | ISO 3166 alpha-2; resolves the operator's clock — the sending window for a lead with no `timezone` |
 | `OUTSEND_OPERATOR_TIMEZONE` | an IANA zone (`Atlantic/Canary`) that overrides the country's first zone; a name the tz database doesn't know stops the run |
 | `OUTSEND_AI_MODEL` | a pydantic-ai `provider:model` id, e.g. `anthropic:claude-haiku-5-5` |
 | `OUTSEND_LLM_API_KEY` / `OUTSEND_LLM_API_BASE` | credentials for it; pinged once per run before any mail moves |
@@ -412,7 +412,7 @@ are not fields: a box is connected once and kept in the store, the operator is a
 | `OUTSEND_SIGNATURE` | the sign-off under every email, as many lines as you like (`$'Ada\nlinkedin.com/in/ada'`); it signs every send of the run, whichever box it leaves from. Unset or blank, each box signs with the one it was connected with. A program hands it in as `SiteConfig(signature=...)`, where `""` sends unsigned |
 | `OUTSEND_TRANSPORT` | `mailbox` (the default) or `resend` — see *Sending through Resend* |
 | `OUTSEND_RESEND_API_KEY` | a resend install's **full-access** key, in place of `OUTSEND_MAILBOX_PASSWORD` |
-| `OUTSEND_DAILY_CAP` | a resend install's first contacts per day; 50 by default |
+| `OUTSEND_DAILY_CAP` | a resend install's first contacts in any 24 hours; 50 by default |
 | `OUTSEND_ENFORCE_WARM_CAPACITY` | `on` holds a mailbox to the warmup ramp: 5 first contacts a day, then ×1.25 a day above what its Sent folder shows it carried; off by default, and a mailbox may then make 100 a day |
 | `OUTSEND_REPLY_TO` | a resend install's reply address, on a domain whose MX is Resend Inbound; unset, replies are not read |
 | `OUTSEND_CONVERSATIONS` | `on` has the model answer whoever writes back, in whatever state their deal rests, and keeps a deal open for a quiet period after its last step; off by default, and a sequence then ends with its last step and a reply waits for a person |

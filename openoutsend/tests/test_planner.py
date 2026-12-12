@@ -591,16 +591,25 @@ def test_the_soonest_box_wins():
         assert next_first_email_at(now) == now + timedelta(minutes=2)
 
 
-def test_a_box_at_its_ceiling_is_asked_about_tomorrow():
-    """Headroom is a per-day ledger, so a capped box is free when the day rolls — the
-    difference between waiting four minutes and waiting for the morning."""
+def test_a_box_with_no_headroom_is_asked_about_when_it_has_some():
+    """The difference between waiting four minutes and waiting for a first contact of
+    the last 24 hours to be a day old."""
+    from openoutsend.emails.models import Mailbox
+
+    now = timezone.now()
+    maillog.mailbox(next_send_at=now + timedelta(minutes=4))
+
+    with _window_held_open(), patch.object(
+            Mailbox, "headroom_at", return_value=now + timedelta(hours=5)):
+        assert next_first_email_at(now) == now + timedelta(hours=5)
+
+
+def test_a_box_whose_capacity_is_zero_is_asked_about_in_a_day(site_config):
     now = timezone.now()
     maillog.mailbox(daily_limit=0)
 
-    with _window_held_open(), patch(
-            "openoutsend.emails.models.mailbox._local_midnight",
-            return_value=now.replace(hour=0, minute=0, second=0, microsecond=0)):
-        assert next_first_email_at(now).date() > now.date()
+    with _window_held_open():
+        assert next_first_email_at(now) >= now + timedelta(hours=24)
 
 
 def test_the_window_is_applied_on_top_of_the_spacing_clock():

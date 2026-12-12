@@ -17,7 +17,8 @@ which is what lets a pass be interrupted anywhere and simply asked again.
   one, which is what `outsend send --sequence F` passes.
 - **One budget per box.** Every step of every sequence waits for its box's spacing
   clock and its lead's window, and needs headroom left on the box; the headroom itself
-  is spent by first emails, counted as threads begun today (``Mailbox.sent_today``).
+  is spent by first emails, counted as threads begun in the last 24 hours
+  (``Mailbox.sent_today``).
   Only an answer to someone who wrote in is exempt: it is not cold volume, and
   answering within minutes is more human, not less. A resend box
   is the one exception, for headroom only: its cap is a budget the run declares, so
@@ -38,7 +39,6 @@ which is what lets a pass be interrupted anywhere and simply asked again.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import timedelta
 
 from django.utils import timezone
 
@@ -312,8 +312,8 @@ def next_first_email_at(now=None, sequence: str | None = None, boxes=None):
 
         spacing   the box's own ``next_send_at``
         window    the next 08:00 at or after that, in the lead's zone
-        cap       a box out of headroom is out until the ledger rolls, so it is
-                  asked about tomorrow morning rather than about today
+        cap       a box out of headroom is out until a first contact of its last 24
+                  hours is a day old (``Mailbox.headroom_at``)
 
     And one more, from the leads' side: **no first email before the earliest is due**.
     A deal whose step 0 waits two days is not worth waking for today, however free the boxes.
@@ -326,17 +326,14 @@ def next_first_email_at(now=None, sequence: str | None = None, boxes=None):
     waiting it answers for the boxes, on the operator's clock.
     """
     from openoutsend.core.sending_window import next_window_open
-    from openoutsend.emails.models.mailbox import _local_midnight
 
     now = now or timezone.now()
-    tomorrow = _local_midnight() + timedelta(days=1)
-    clocks = [(box.next_send_at, box.headroom_today(sequence) > 0) for box in pool_of(boxes)]
+    clocks = [(box.next_send_at, box.headroom_at(sequence)) for box in pool_of(boxes)]
     return min(
         (
-            next_window_open(max(earliest, next_send_at or earliest) if has_headroom
-                             else max(earliest, tomorrow), zone)
+            next_window_open(max(earliest, next_send_at or earliest, headroom_at or earliest), zone)
             for zone, earliest in _earliest_first_email_by_zone(now, sequence).items()
-            for next_send_at, has_headroom in clocks
+            for next_send_at, headroom_at in clocks
         ),
         default=None,
     )

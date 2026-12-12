@@ -5,6 +5,7 @@ A step is cold volume, so it is sent under a cap and spaced out — an answer in
 conversation is exempt (see ``machines/test_machines.py``). Which box is free and which
 deal is due are the planner's (``test_planner.py``)."""
 import logging
+from datetime import timedelta
 
 import pytest
 from unittest.mock import patch
@@ -69,7 +70,7 @@ def _record_reply_exchange(deal, box, when):
 
 @pytest.mark.django_db
 class TestMailboxCap:
-    """The cap counts *people first contacted today*, not messages sent today."""
+    """The cap counts *people first contacted* in the last 24 hours, not messages sent."""
 
     def test_a_first_email_spends_one(self):
         box = _box(daily_limit=10)
@@ -80,8 +81,6 @@ class TestMailboxCap:
 
     def test_replies_inside_an_older_thread_are_free(self):
         """Answering someone who wrote back is not cold volume, so it costs no cap."""
-        from datetime import timedelta
-
         box = _box(daily_limit=10)
         yesterday = timezone.now() - timedelta(days=1)
         deal = _record_send(_ready(), box, when=yesterday)
@@ -98,17 +97,35 @@ class TestMailboxCap:
     def test_remaining_today_zero_with_no_boxes(self):
         assert Mailbox.objects.remaining_today() == 0
 
-    def test_the_daily_ledger_starts_at_the_operators_midnight(self):
-        """Not the server's UTC midnight, which for a US operator falls at 19:00 —
-        inside the window, so the cap would reset an hour before the day ends."""
-        from zoneinfo import ZoneInfo
+    def test_the_cap_counts_the_last_24_hours_across_any_midnight(self):
+        """A first contact of 23 hours ago is always on another date somewhere, and
+        still counts; one of 25 hours ago does not."""
+        box = _box(daily_limit=10)
+        now = timezone.now()
+        _record_send(_ready("recent@corp.com"), box, when=now - timedelta(hours=23))
+        _record_send(_ready("older@corp.com"), box, when=now - timedelta(hours=25))
 
-        from openoutsend.emails.models.mailbox import _local_midnight
+        assert box.sent_today() == 1
+        assert box.headroom_today() == 9
 
-        zone = ZoneInfo("America/New_York")
-        with patch("openoutsend.emails.models.mailbox.operator_timezone", return_value=zone):
-            midnight = _local_midnight()
-        assert midnight.astimezone(zone).hour == 0
+    def test_headroom_returns_when_the_oldest_contact_is_a_day_old(self):
+        box = _box(daily_limit=2)
+        now = timezone.now()
+        oldest = now - timedelta(hours=20)
+        _record_send(_ready("a@corp.com"), box, when=oldest)
+        assert box.headroom_at() is None
+        _record_send(_ready("b@corp.com"), box, when=now - timedelta(hours=3))
+
+        assert box.headroom_at() == oldest + timedelta(hours=24)
+
+    def test_a_box_over_a_fallen_cap_waits_until_it_is_under_it(self):
+        box = _box(daily_limit=1)
+        now = timezone.now()
+        newest = now - timedelta(hours=3)
+        _record_send(_ready("a@corp.com"), box, when=now - timedelta(hours=20))
+        _record_send(_ready("b@corp.com"), box, when=newest)
+
+        assert box.headroom_at() == newest + timedelta(hours=24)
 
 
 @pytest.mark.django_db

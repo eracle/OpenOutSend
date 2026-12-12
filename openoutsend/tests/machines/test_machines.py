@@ -409,8 +409,9 @@ def test_a_prompts_email_is_due_its_days_after_the_last_move_and_the_model_write
 def test_the_days_are_working_days_on_the_persons_clock(requests, monkeypatch):
     from openoutsend.core.business_time import add_business_days
 
-    monkeypatch.setenv("OUTSEND_ENFORCE_WEEKEND_PAUSE", "on")
+    # Asked first: with the pause on, a run of this test at a weekend would send no question.
     asked(requests)
+    monkeypatch.setenv("OUTSEND_ENFORCE_WEEKEND_PAUSE", "on")
     due = add_business_days(requests.entered_at(1), 4)
 
     with patch("openoutsend.machines.machine.now", return_value=due - timedelta(minutes=1)):
