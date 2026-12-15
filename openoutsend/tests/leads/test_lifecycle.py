@@ -598,8 +598,7 @@ def _they_wrote(deal, **options) -> Message:
 
 
 def _we_answered(deal, theirs) -> Message:
-    return maillog.outbound(deal.mailbox, thread=deal.thread, to=deal.lead.email, body="Here is the answer.",
-                            sent_at=theirs.sent_at)
+    return maillog.answer(theirs, sent_at=theirs.sent_at)
 
 
 def test_a_step_sent_as_written_is_skipped_for_a_lead_who_has_written(machine, relaunch, box):
@@ -666,6 +665,42 @@ def test_no_step_goes_to_a_lead_owed_an_answer_in_another_machines_thread(broadc
     assert deal.thread.messages.count() == 1
 
 
+@pytest.fixture
+def corrected(relaunch, box):
+    """A deal due its second step whose lead wrote back, and whose address was corrected since."""
+    deal = _written_to(_deal(relaunch), box, sending(1))
+    _they_wrote(deal)
+    deal.lead.email = "asha@new.example.com"
+    deal.lead.save()
+    return deal
+
+
+def test_no_step_goes_to_a_lead_who_wrote_from_an_address_corrected_since(machine, corrected, box):
+    from openoutsend.leads.conversing import replies_held
+
+    corrected.plan = Plan(box)
+
+    assert due_deals() == []
+    with replies_held():
+        assert machine.fire(corrected.pk, entity=corrected) is None
+    assert corrected.thread.messages.filter(direction="out").count() == 1
+
+
+def test_the_last_gate_before_a_step_goes_knows_a_corrected_address_too(machine, corrected, box):
+    from openoutsend.emails.steps.send import send_step
+
+    assert send_step(corrected, machine.states(sending(1)).handler.file, Plan(box, body="Hello?")) is False
+
+
+def test_silence_closes_nobody_who_wrote_from_an_address_corrected_since(machine, corrected):
+    from openoutsend.leads.conversing import replies_held
+
+    put_in_state(corrected, CLOSING, at=november(13))
+
+    with on(november(30)), replies_held():
+        assert machine.fire(corrected.pk) is None
+
+
 def test_a_reply_that_lands_while_a_step_is_written_holds_it(machine, relaunch, box):
     from openoutsend.emails.steps.send import send_step
 
@@ -679,14 +714,15 @@ def test_a_reply_that_lands_while_a_step_is_written_holds_it(machine, relaunch, 
     assert deal.thread.messages.filter(direction="out").count() == 1
 
 
-def test_a_send_the_receiver_refused_answers_nothing(relaunch, box):
+def test_an_answer_the_receiver_refused_answers_nothing(relaunch, box):
     from openoutsend.emails.contacts import owed_an_answer
-    from openoutsend.emails.models import DeliveryEvent
+    from openoutsend.emails.sender import Refused
+    from openoutsend.machines import channel
 
     deal = _written_to(_deal(relaunch), box, awaiting(1))
     theirs = _they_wrote(deal)
-    attempt = _we_answered(deal, theirs)
-    DeliveryEvent.objects.create(message=attempt, status=DeliveryEvent.Status.ERROR)
+    with patch("openoutsend.emails.sender._deliver", side_effect=OSError("down")), pytest.raises(Refused):
+        channel.answer(theirs, "Here is the answer.")
 
     assert owed_an_answer(deal.lead.email) == theirs
     assert machine_of(deal).incoming(deal) == theirs

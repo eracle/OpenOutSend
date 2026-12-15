@@ -10,6 +10,8 @@ from __future__ import annotations
 import email
 import hashlib
 import re
+from email.errors import HeaderParseError
+from email.header import decode_header, make_header
 from email.message import Message as EmailMessage
 from html.parser import HTMLParser
 from email.utils import parseaddr, parsedate_to_datetime
@@ -23,6 +25,9 @@ RECIPIENT_HEADERS = ("To", "Cc", "Delivered-To", "X-Original-To", "Envelope-To")
 
 # Message-IDs as they appear inside References / In-Reply-To.
 _MESSAGE_ID = re.compile(r"<[^<>@\s]+@[^<>@\s]+>")
+
+# What a mail client puts ahead of the subject of an answer, however many times.
+_REPLY_PREFIX = re.compile(r"\s*(?:re\s*:\s*)+", re.IGNORECASE)
 
 
 def parse(raw: bytes) -> EmailMessage:
@@ -96,6 +101,25 @@ def addressed_to(msg: EmailMessage, alias: str) -> bool:
 def subject_of(msg: EmailMessage) -> str:
     """The ``Subject`` header, collapsed to one line and trimmed for storage."""
     return " ".join((msg.get("Subject") or "").split())[:998]
+
+
+def decoded_subject(subject: str) -> str:
+    """A stored *subject* with any RFC 2047 encoded words read back to text, or as it came
+    when they can't be: a charset nobody knows, bytes that aren't in the one they name."""
+    try:
+        return str(make_header(decode_header(subject)))
+    except (HeaderParseError, LookupError, UnicodeError):
+        return subject
+
+
+def is_reply_subject(subject: str) -> bool:
+    """Whether a decoded *subject* says it answers an email."""
+    return bool(_REPLY_PREFIX.match(subject))
+
+
+def bare_subject(subject: str) -> str:
+    """A decoded *subject* as the email that opened its thread had it: no ``Re:``."""
+    return _REPLY_PREFIX.sub("", subject).strip()
 
 
 def sent_at(msg: EmailMessage):

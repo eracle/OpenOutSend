@@ -226,9 +226,13 @@ class PendingDraft(models.Model):
 
     At most one row ever exists — the underlying loop asks one draft at a time. A later
     step's answer leaves `subject` blank: it goes under the thread's.
+
+    `answering` is the newest message of theirs the agent was shown, on a reply's draft:
+    once they write again, the draft is dropped and the agent is asked again.
     """
 
     deal = models.OneToOneField(Deal, on_delete=models.CASCADE)
+    answering = models.PositiveBigIntegerField(null=True, blank=True)
     subject = models.CharField(max_length=500, blank=True, default="")
     body = models.TextField(blank=True, default="")
     created = models.DateTimeField(auto_now_add=True)

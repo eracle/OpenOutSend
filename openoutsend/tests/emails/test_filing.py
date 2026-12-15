@@ -20,7 +20,7 @@ from openoutsend.leads.states import CLOSING, awaiting, machine_name
 from openoutsend.planner import conversations_waiting
 from openoutsend.tests.emails import maillog
 from openoutsend.tests.emails.fake_imap import auto_reply, message
-from openoutsend.tests.factories import DealFactory, LeadFactory, sequence_folder
+from openoutsend.tests.factories import DealFactory, LeadFactory, answering, sequence_folder
 
 SENDER = "s@infra.com"
 CUSTOMER = "p@corp.com"
@@ -43,7 +43,7 @@ def _deal(box, *, lead=None, sequence="cold", created_at=None, state=CLOSING):
     )
     Thread.objects.filter(pk=sent.thread_id).update(
         machine=machine_name(deal.sequence), entity=str(deal.pk))
-    return deal
+    return answering(deal)
 
 
 @pytest.fixture
@@ -130,7 +130,7 @@ class TestFiling:
         _received(box, message(7, to=SENDER, sender=ELSEWHERE))
 
         assert file_message("m7@corp.com", "sample-7").thread_id == newer.thread_id
-        assert conversations_waiting() == [newer]
+        assert conversations_waiting() == [older], "the first to write to them answers, whatever the thread"
 
     def test_a_re_reading_keeps_it_in_place(self):
         box = _box()
@@ -149,15 +149,17 @@ class TestFiling:
         _received(box, message(7, to=SENDER, sender=ELSEWHERE))
         file_message("m7@corp.com", "sample-7")
 
-        with patch("openoutsend.emails.sender.send_email") as send:
+        with patch("openoutsend.emails.sender._deliver"):
             move = machine_of(deal).fire(
                 deal.pk, entity=deal,
                 answer={"to": CLOSING, "message": "Thanks — here is your order link."},
             )
 
         assert (move.from_state, move.to_state) == (CLOSING, CLOSING)
-        assert send.call_args.args[1:] == (ELSEWHERE, "Re: Hi", "Thanks — here is your order link.")
-        assert send.call_args.kwargs["in_reply_to"] == "<m7@corp.com>"
+        sent = Message.objects.filter(direction="out").latest("pk")
+        assert (sent.to_address, sent.subject, sent.body_text) == (
+            ELSEWHERE, "Re: Hi", "Thanks — here is your order link.")
+        assert sent.in_reply_to == "m7@corp.com"
 
 
 @pytest.mark.django_db

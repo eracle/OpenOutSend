@@ -16,15 +16,23 @@ from agentic_fsm import TransitionError
 
 from openoutsend.core.agents.outreach import render_frame
 from openoutsend.core.sequences import BUILT_IN_REPLY, SequenceError
-from openoutsend.emails.contacts import owed_an_answer
+from openoutsend.emails.contacts import contact_of, owed_an_answer, take_over
 from openoutsend.emails.models import Thread
 from openoutsend.leads.lifecycle import ENDINGS, machine_of
 from openoutsend.leads.models import Deal
 from openoutsend.leads.states import CLOSING, CONVERTED, ON_A_REPLY, UNSUBSCRIBED, awaiting, machine_name
 from openoutsend.leads.suppression import is_suppressed
 from openoutsend.machines.handlers import ModelTurn, written_out
+from openoutsend.planner import claim_the_unanswered, conversations_waiting
 from openoutsend.tests.emails import maillog
-from openoutsend.tests.factories import DealFactory, LeadFactory, model_saying, put_in_state, sequence_folder
+from openoutsend.tests.factories import (
+    DealFactory,
+    LeadFactory,
+    answering,
+    model_saying,
+    put_in_state,
+    sequence_folder,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -74,7 +82,7 @@ def in_conversation(box, lead, sequence: str = "cold", state: str = CLOSING, **o
     deal.thread = Thread.objects.create(mailbox=box, machine=machine_name(sequence), entity=str(deal.pk))
     deal.save(update_fields=["thread"])
     maillog.outbound(box, thread=deal.thread, to=lead.email, subject="Your ten leads", body=OPENER, step=0)
-    return deal
+    return answering(deal)
 
 
 def they_wrote(deal, body="The third one, she left that company."):
@@ -205,6 +213,104 @@ def test_any_other_ending_leaves_the_leads_other_deals_open(deal, lead, tmp_path
 
     assert (deal.state, other.state) == ("not_interested", awaiting(0))
     assert not is_suppressed(LEAD)
+
+
+# ── A lead in two sequences ──
+
+
+def test_the_first_deal_to_write_to_them_answers_what_they_write_under_the_other(deal, box, lead, tmp_path):
+    second = in_conversation(box, lead, _folder(tmp_path, "relaunch"))
+    reply = they_wrote(second)
+
+    assert machine_of(second).incoming(second) is None
+    assert machine_of(deal).incoming(deal) == reply
+
+    with model_saying(to="closing", message="Where did she go?"):
+        machine_of(deal).fire(deal.pk)
+
+    assert sent_in(second)[-1].body_text == "Where did she go?", "in the thread they wrote in"
+    assert len(sent_in(deal)) == 1
+
+
+def test_a_deal_that_ends_leaves_them_to_the_other_which_a_pass_finds(deal, box, lead, tmp_path):
+    second = in_conversation(box, lead, _folder(tmp_path, "relaunch"))
+    they_wrote(deal, body="Not now.")
+    with model_saying(to="bad_timing"):
+        machine_of(deal).fire(deal.pk)
+
+    again = they_wrote(deal, body="Actually, tell me more.")
+    assert conversations_waiting() == []
+
+    claim_the_unanswered()
+    assert conversations_waiting() == [second]
+    assert machine_of(second).incoming(second) == again
+
+
+def test_a_deal_whose_row_is_gone_leaves_them_to_the_other(deal, box, lead, tmp_path):
+    second = in_conversation(box, lead, _folder(tmp_path, "relaunch"))
+    theirs = they_wrote(deal)
+    Deal.objects.filter(pk=deal.pk).delete()
+
+    claim_the_unanswered()
+
+    assert conversations_waiting() == [second]
+    assert machine_of(second).incoming(second) == theirs
+
+
+def test_a_deal_whose_row_is_gone_leaves_them_to_nobody_when_there_is_no_other(deal):
+    theirs = they_wrote(deal)
+    Deal.objects.filter(pk=deal.pk).delete()
+
+    claim_the_unanswered()
+
+    assert contact_of(LEAD).answerer_machine == ""
+    assert owed_an_answer(LEAD) == theirs
+
+
+def test_a_pass_takes_nobody_from_another_machine(deal):
+    """Whether a host's entity still lives is the host's to know."""
+    take_over(LEAD, "customers", "7")
+    they_wrote(deal)
+
+    claim_the_unanswered()
+
+    assert (contact_of(LEAD).answerer_machine, contact_of(LEAD).answerer_entity) == ("customers", "7")
+
+
+def test_a_pass_narrowed_to_a_sequence_takes_nobody_from_an_open_deal_of_another(deal, box, lead, tmp_path):
+    second = in_conversation(box, lead, _folder(tmp_path, "relaunch"))
+    theirs = they_wrote(deal)
+
+    claim_the_unanswered(second.sequence)
+
+    assert conversations_waiting(second.sequence) == []
+    assert machine_of(deal).incoming(deal) == theirs
+
+
+def test_a_deal_whose_install_answers_no_replies_is_never_the_one_who_answers(box, lead, monkeypatch):
+    monkeypatch.setenv("OUTSEND_CONVERSATIONS", "off")
+    deal = in_conversation(box, lead, state=awaiting(0))
+    they_wrote(deal)
+
+    claim_the_unanswered()
+
+    assert contact_of(LEAD).answerer_machine == ""
+    assert machine_of(deal).incoming(deal) is None
+
+
+def test_a_message_outlives_a_corrected_address(deal):
+    reply = they_wrote(deal)
+    deal.lead.email = "asha@new.example.com"
+    deal.lead.save()
+    machine = machine_of(deal)
+
+    assert machine.incoming(deal) == reply
+    assert machine.owed_an_answer(deal)
+    with model_saying(to="closing", message="Where did she go?"):
+        machine.fire(deal.pk)
+
+    assert sent_in(deal)[-1].in_reply_to == reply.message_id
+    assert not machine.owed_an_answer(deal)
 
 
 # ── A session in the model's place ──

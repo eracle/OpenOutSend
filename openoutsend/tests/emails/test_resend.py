@@ -236,6 +236,7 @@ def test_an_answer_in_the_conversation_sends_the_link_its_line_was_piped_with(op
                        fields={"unsubscribe_url": UNSUBSCRIBE})
     Thread.objects.filter(pk=sent.thread_id).update(
         machine=machine_name(deal.sequence), entity=str(deal.pk))
+    machine_of(deal).claim(deal)
     maillog.inbound(box, thread=sent.thread, sender="lead@corp.com")
     with patch.object(resend, "send", return_value="em_1") as post:
         machine_of(deal).fire(deal.pk, entity=deal,

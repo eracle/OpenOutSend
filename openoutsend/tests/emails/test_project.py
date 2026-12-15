@@ -236,12 +236,32 @@ class TestTheOptOutWord:
         maillog.outbound(box, to="p@corp.com", message_id=ROOT,
                          sent_at=datetime(2026, 3, 1, tzinfo=UTC))  # before the replies' own date
 
-        assert self._they_reply(box, "stop").closed_at is not None
+        stop = self._they_reply(box, "stop")
+        assert stop.closed_at is not None
         assert owed_addresses() == set()
 
         _pass(box, message(8, to=SENDER, sender="p@corp.com", references=f"<{ROOT}>",
                            message_id="<later@corp.com>", body="Did you delete my data?"))
         assert owed_addresses() == {"p@corp.com"}
+
+    def test_the_stop_answers_what_they_asked_before_it_too(self):
+        box = _box()
+        sent = maillog.outbound(box, to="p@corp.com", message_id=ROOT)
+        maillog.inbound(box, thread=sent.thread, sender="p@corp.com", body="Who are you?")
+
+        _pass(box, message(7, to=SENDER, sender="p@corp.com", references=f"<{ROOT}>", body="stop"))
+
+        assert owed_addresses() == set()
+
+    def test_the_stop_answers_what_they_asked_in_another_thread_too(self):
+        box = _box()
+        maillog.outbound(box, to="p@corp.com", message_id=ROOT)
+        elsewhere = maillog.outbound(box, to="p@corp.com")
+        maillog.inbound(box, thread=elsewhere.thread, sender="p@corp.com", body="Who are you?")
+
+        _pass(box, message(7, to=SENDER, sender="p@corp.com", references=f"<{ROOT}>", body="stop"))
+
+        assert owed_addresses() == set()
 
     def test_it_ends_every_open_deal_of_the_address(self):
         box = _box()

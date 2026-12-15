@@ -111,9 +111,9 @@ def _newest_thread_with_sender(message: Message) -> Thread | None:
     Where received mail goes when it names no id we hold. A provider can replace the
     Message-ID we minted with its own, which we never see, and a client that then
     drops our ``References`` answers with nothing to match. The sender is still
-    someone we wrote to, so their mail joins the conversation we last had with them
-    and whoever keeps that thread answers it. Mail from someone this box never wrote
-    to, a daemon included, finds nothing here and opens a thread of its own.
+    someone we wrote to, so their mail joins the thread we last wrote to them in. Mail
+    from someone this box never wrote to, a daemon included, finds nothing here and opens
+    a thread of its own.
     """
     from openoutsend.emails.models import Direction
 
@@ -140,8 +140,8 @@ def _merge(source_id: int, target: Thread) -> None:
 
     Deals move first: a thread is deleted only once nothing points at it, so a
     merge can never null a deal's conversation on its way past. The entity a thread
-    is kept against moves with it when the keeper has none, so a reply still finds
-    whoever is waiting for it.
+    is kept against moves with it when the keeper has none, so the entity's next
+    follow-up still goes in it.
     """
     from openoutsend.leads.models import Deal
 

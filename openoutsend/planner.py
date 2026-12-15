@@ -58,8 +58,9 @@ def due_deals(sequence: str | None = None) -> list:
     when it lands, so the state already carries the answer, and
     `emails/sender.suppressed` asks the list again after the email is written.
     """
-    from openoutsend.emails.contacts import normalize, owed_addresses
+    from openoutsend.emails.contacts import who_is_owed
     from openoutsend.leads.models import Deal
+    from openoutsend.leads.states import machine_name
 
     waiting = (
         _scoped(Deal.objects.open(), sequence)
@@ -69,11 +70,12 @@ def due_deals(sequence: str | None = None) -> list:
         .order_by("entered_at", "pk")
     )
     machine_of = machines()
-    owed = owed_addresses()
+    is_owed = who_is_owed()
     due = []
     for deal in waiting:
         state = _state_of(deal, machine_of(deal))
-        if SENDING in state.tags and normalize(deal.lead.email) not in owed:
+        if SENDING in state.tags and not is_owed(
+                deal.lead.email, answered_by=(machine_name(deal.sequence), deal.pk)):
             deal.due_step = state.handler.file
             due.append(deal)
     return due
@@ -108,6 +110,55 @@ def waiting_to_open(sequence: str | None = None):
     )
 
 
+def claim_the_unanswered(sequence: str | None = None) -> None:
+    """Give everyone who waits with nobody to answer them to the oldest open deal of
+    *sequence* (every sequence, when None) that has written to them.
+
+    A deal's own email claims them as it goes (``MailMachine.claim``). This is for the rest:
+    a deal written to before the install answered replies, and one whose lead another deal
+    answered until it ended, or until its row was deleted. An open deal of a sequence this
+    pass is not narrowed to keeps whoever it answers.
+    """
+    from django.db.models.functions import Lower
+
+    from openoutsend.core.conf import conversations
+    from openoutsend.emails.contacts import waiting
+    from openoutsend.leads.models import Deal
+
+    if not conversations():
+        return
+    _release_from_deals_not_open()
+    unanswered = list(waiting().filter(contact__answerer_machine="").order_by()
+                      .values_list("contact__address", flat=True).distinct())
+    machine_of = machines()
+    written_to = (
+        _scoped(Deal.objects.open(), sequence)
+        .filter(thread__isnull=False)
+        .annotate(address=Lower("lead__email")).filter(address__in=unanswered)
+        .select_related("lead").order_by("pk")
+    )
+    for deal in written_to:
+        machine_of(deal).claim(deal)
+
+
+def _release_from_deals_not_open() -> None:
+    """Leave nobody to answer whoever waits on a deal that can't: one that is over, or whose
+    row is gone. An answerer of any other machine is left alone, since only its host knows
+    whether its entity still lives."""
+    from openoutsend.emails.contacts import release, waiting
+    from openoutsend.leads.models import Deal
+    from openoutsend.leads.states import machine_name
+
+    answerers = set(
+        waiting().filter(contact__answerer_machine__startswith=machine_name("")).order_by()
+        .values_list("contact__answerer_machine", "contact__answerer_entity").distinct()
+    )
+    still_open = Deal.objects.open().filter(pk__in=[entity for _, entity in answerers])
+    can_answer = {(machine_name(sequence), str(pk)) for pk, sequence in still_open.values_list("pk", "sequence")}
+    for machine, entity in answerers - can_answer:
+        release(machine, entity)
+
+
 def conversations_waiting(sequence: str | None = None) -> list:
     """Each open deal with a message waiting for its machine's answer, in whatever state
     it rests, oldest message first. None in an install that answers no replies.
@@ -118,34 +169,22 @@ def conversations_waiting(sequence: str | None = None) -> list:
     install leaves for a person. With none named, every sequence's.
     """
     from openoutsend.core.conf import conversations
+    from openoutsend.emails.contacts import waiting
     from openoutsend.leads.models import Deal
+    from openoutsend.leads.states import machine_name
 
     if not conversations():
         return []
     machine_of = machines()
-    waiting = []
-    written_to = _scoped(Deal.objects.open(), sequence).filter(pk__in=_deals_written_in())
-    for deal in written_to.select_related("lead", "mailbox", "thread"):
+    owed = []
+    answerers = (waiting().filter(contact__answerer_machine__startswith=machine_name(""))
+                 .order_by().values_list("contact__answerer_entity", flat=True).distinct())
+    answering = _scoped(Deal.objects.open(), sequence).filter(pk__in=[int(entity) for entity in answerers])
+    for deal in answering.select_related("lead", "mailbox", "thread"):
         message = machine_of(deal).incoming(deal)
         if message is not None:
-            waiting.append((message.pk, deal))
-    return [deal for _, deal in sorted(waiting, key=lambda pair: pair[0])]
-
-
-def _deals_written_in() -> set[int]:
-    """The ids of the deals somebody wrote in a thread of: the only ones that can have
-    a message waiting, so the rest are never loaded."""
-    from openoutsend.emails.models import Direction, Kind, Message
-    from openoutsend.leads.states import machine_name
-
-    entities = (
-        Message.objects
-        .filter(direction=Direction.INBOUND, kind=Kind.HUMAN_REPLY,
-                thread__machine__startswith=machine_name(""))
-        .values_list("thread__entity", flat=True)
-        .distinct()
-    )
-    return {int(entity) for entity in entities if entity.isdigit()}
+            owed.append((message.pk, deal))
+    return [deal for _, deal in sorted(owed, key=lambda pair: pair[0])]
 
 
 def _scoped(deals, sequence: str | None):

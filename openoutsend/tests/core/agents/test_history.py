@@ -53,7 +53,7 @@ def test_our_email_is_our_turn_and_the_prompt_it_was_written_from_is_never_shown
 
     assert _said(messages) == [
         ("them", [OPENING]),
-        ("us", ['[2026-03-16, subject "A question"]\nHello.']),
+        ("us", ['[2026-03-16, new email "A question"]\nHello.']),
         ("them", ["[no reply for 0 business days]"]),
     ]
     assert "price" not in repr(messages)
@@ -143,6 +143,50 @@ def test_the_transcript_says_the_same_as_text_and_no_prompt_either(box, deal):
     text = transcript(turns, _monday() + timedelta(days=1))
 
     assert text == (
-        'YOU SENT:\n[2026-03-16, subject "A question"]\nHello.\n\n'
+        'YOU SENT:\n[2026-03-16, new email "A question"]\nHello.\n\n'
         "THEY WROTE:\n[2026-03-17]\nWho is this?"
     )
+
+
+def _heads(turns) -> list[str]:
+    """The first line of each email in the transcript of *turns*."""
+    return [line for line in transcript(turns, _monday()).splitlines() if line.startswith("[2026")]
+
+
+def test_a_turn_names_its_thread_only_where_the_thread_changes(box):
+    ten, offer = Thread.objects.create(mailbox=box), Thread.objects.create(mailbox=box)
+    at = [_monday() + timedelta(hours=hour) for hour in range(7)]
+    turns = [
+        maillog.outbound(box, thread=ten, subject="Your marks on the ten", sent_at=at[0]),
+        maillog.outbound(box, thread=offer, subject="Want me to run your outreach?", sent_at=at[1]),
+        maillog.inbound(box, thread=ten, sent_at=at[2]),
+        maillog.inbound(box, thread=offer, sent_at=at[3]),
+        maillog.outbound(box, thread=offer, subject="Re: Want me to run your outreach?", sent_at=at[4]),
+        maillog.inbound(box, thread=offer, sent_at=at[5]),
+        maillog.outbound(box, thread=ten, subject="Re: Your marks on the ten", sent_at=at[6]),
+    ]
+
+    assert _heads(turns) == [
+        '[2026-03-16, new email "Your marks on the ten"]',
+        '[2026-03-16, new email "Want me to run your outreach?"]',
+        '[2026-03-16, they reply to "Your marks on the ten"]',
+        '[2026-03-16, they reply to "Want me to run your outreach?"]',
+        "[2026-03-16]",
+        "[2026-03-16]",
+        '[2026-03-16, "Your marks on the ten"]',
+    ]
+
+
+@pytest.mark.parametrize(("subject", "head"), [
+    ("=?UTF-8?Q?=C2=BFbuscamos_otro_momento=3F?=", 'new email "¿buscamos otro momento?"'),
+    ("RE: Re: Our call", 'they reply to "Our call"'),
+    ("", "new email, no subject"),
+    ("=?x-foo?Q?abc?=", 'new email "=?x-foo?Q?abc?="'),
+    ("=?utf-8?Q?caf=E9?=", 'new email "=?utf-8?Q?caf=E9?="'),
+    ("=?utf-8?B?YWJjZ?=", 'new email "=?utf-8?B?YWJjZ?="'),
+])
+def test_a_thread_they_opened_goes_by_their_subject(box, subject, head):
+    theirs = maillog.inbound(box, thread=Thread.objects.create(mailbox=box), sent_at=_monday())
+    theirs.subject = subject
+
+    assert _heads([theirs]) == [f"[2026-03-16, {head}]"]

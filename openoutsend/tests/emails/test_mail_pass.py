@@ -23,7 +23,7 @@ from openoutsend.tests.emails.fake_imap import (
     bounce,
     message,
 )
-from openoutsend.tests.factories import DealFactory, LeadFactory
+from openoutsend.tests.factories import DealFactory, LeadFactory, answering
 
 SENDER = "s@infra.com"
 ROOT = "root@infra.com"
@@ -47,7 +47,7 @@ def _emailed(box, email="p@corp.com", root=ROOT, state=CLOSING):
     )
     Thread.objects.filter(pk=sent.thread_id).update(
         machine=machine_name(deal.sequence), entity=str(deal.pk))
-    return deal
+    return answering(deal)
 
 
 def _pass(box, *rows):
@@ -108,15 +108,16 @@ class TestAReplyReachesItsDeal:
         assert list(conversations_waiting()) == []
         assert Message.objects.filter(direction="in").count() == 0
 
-    def test_a_thread_from_another_box_is_not_folded_in(self):
-        """An id we sent from a different box cannot attach a reply to that thread."""
+    def test_a_message_to_another_box_is_not_folded_in_and_is_answered_all_the_same(self):
+        """An id we sent from a different box cannot attach a reply to that thread, and the
+        conversation is with the person, so whoever answers them has it waiting."""
         from openoutsend.emails.classify import classify_pending
         from openoutsend.emails.project import project_pending
         from openoutsend.emails.sync import mirror
 
         box = maillog.mailbox(SENDER)
         other = maillog.mailbox("o@infra.com")
-        _emailed(other)
+        deal = _emailed(other)
 
         reply = FakeIMAP([message(7, to=SENDER, sender="p@corp.com",
                                   references=f"<{ROOT}>")])
@@ -125,7 +126,9 @@ class TestAReplyReachesItsDeal:
         classify_pending()
         project_pending()
 
-        assert list(conversations_waiting()) == []
+        theirs = Message.objects.get(direction="in")
+        assert theirs.thread_id != deal.thread_id
+        assert machine_of(deal).incoming(deal) == theirs
 
     def test_rereading_the_box_creates_no_duplicate(self):
         box = maillog.mailbox(SENDER)

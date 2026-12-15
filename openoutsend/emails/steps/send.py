@@ -62,6 +62,7 @@ def send_step(deal, step, plan: Plan) -> bool:
     """
     from openoutsend.emails.contacts import owed_an_answer
     from openoutsend.emails.sender import suppressed
+    from openoutsend.leads.states import machine_name
 
     opens = deal.thread_id is None
     prompt_line = plan.prompt_line if step.uses_prompt_line else None
@@ -75,7 +76,7 @@ def send_step(deal, step, plan: Plan) -> bool:
     if suppressed(deal.lead):
         logger.warning("%s was suppressed mid-run — not sending", deal.lead.public_id)
         return False
-    if owed_an_answer(deal.lead.email) is not None:
+    if owed_an_answer(deal.lead.email, answered_by=(machine_name(deal.sequence), deal.pk)) is not None:
         logger.warning("%s wrote mid-run and is owed an answer — not sending", deal.lead.public_id)
         return False
     if opens:
@@ -110,7 +111,7 @@ def _open_thread(deal, mailbox, subject: str, message: str, prompt_line, prompt:
     """Send the deal's first email and record the conversation it started.
 
     The thread the send opens is kept against the deal (``Thread.machine``,
-    ``Thread.entity``), so a reply finds the deal waiting for it. It is written once
+    ``Thread.entity``), so its later steps go in it. It is written once
     the send has gone, never made ahead of it: a refused send is recorded again
     outside the transaction that rolls back here (``sender.Refused``), and must not
     point at a thread that went with it. The deal points at the thread rather than

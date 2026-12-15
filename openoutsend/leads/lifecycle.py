@@ -40,7 +40,9 @@ way.
 replies: the machine takes a reply turn ahead of every state's handler (`machines.Reply`,
 `leads/conversing.py`). The model answers and the deal stays where it is, or it ends the
 deal. An answer is a move, so the step that follows falls due its days
-after the answer. An install that answers none ends the deal `sent` with its last step;
+after the answer. One deal answers a lead who is in several, whichever sequence's email
+they wrote under: the first that wrote to them, until it ends (`emails/contacts.claim`).
+An install that answers none ends the deal `sent` with its last step;
 a reply there is stored for a person, and holds the deal's steps until that person
 answers.
 
@@ -309,15 +311,17 @@ class Sending(Handler):
 
     def run(self, deal, targets: tuple):
         from openoutsend.emails.steps.send import send_step
+        from openoutsend.machines.machine import running
         from openoutsend.planner import plan_for
 
-        if _owed_an_answer(deal):
+        if running().owed_an_answer(deal):
             return None
         if self.file.is_email and _has_written(deal):
             return _target(targets, self.after)
         plan = getattr(deal, "plan", None) or plan_for(deal)
         if plan is None or not send_step(deal, self.file, plan):
             return None
+        running().claim(deal)
         deal.save()
         return _target(targets, self.after)
 
@@ -333,14 +337,9 @@ class Closing(Handler):
         self.wait = Wait(rests=_quiet_until(sequence), to=UNRESPONSIVE)
 
     def run(self, deal, targets: tuple):
-        return None if _owed_an_answer(deal) else self.wait
+        from openoutsend.machines.machine import running
 
-
-def _owed_an_answer(deal) -> bool:
-    """Whether *deal*'s lead wrote something nothing of ours has answered, in any machine."""
-    from openoutsend.emails.contacts import owed_an_answer
-
-    return owed_an_answer(deal.lead.email) is not None
+        return None if running().owed_an_answer(deal) else self.wait
 
 
 def _has_written(deal) -> bool:

@@ -1,13 +1,10 @@
-"""The channel a machine sends and is answered over: the threads kept against one entity.
+"""The channel a machine sends over: the threads kept against one entity, and an answer.
 
-A thread carries the machine and the entity it belongs to (`Thread.machine`,
-`Thread.entity`), written when the entity's first email opens it, so a reply finds
-whoever is waiting for it. What is incoming is read off the mail log: a thread's newest
-turn of theirs, not closed, with no answer of ours after it.
-
-The threads say who answers, not what is read: what a turn is written from is the
-person's whole timeline, across every machine that sells the same product
-(`emails/contacts.py`).
+A thread carries the machine and the entity that opened it (`Thread.machine`,
+`Thread.entity`), so that entity's next follow-up goes in it and not under another's
+subject. It gives an answer its subject and its headers, and nothing else: who answers a
+person, what waits for an answer and what the answer is written from are the contact's
+(`emails/contacts.py`), whichever thread they wrote in.
 """
 from __future__ import annotations
 
@@ -26,22 +23,6 @@ def threads_of(machine: str, entity: str):
     return Thread.objects.filter(machine=machine, entity=str(entity)).order_by("pk")
 
 
-def incoming(machine: str, entity: str, *, settled: frozenset = frozenset()) -> Message | None:
-    """The message waiting for an answer: a thread's newest turn of theirs that nobody
-    closed and nothing of ours has answered since (``contacts.is_an_answer``).
-
-    Turns only, so a bounce or an out-of-office is never one. With several threads
-    waiting, the one stored first. *settled* are the ids of the messages that are not
-    the caller's to answer, waiting or not.
-    """
-    waiting = []
-    for thread in threads_of(machine, entity):
-        message = _unanswered(thread)
-        if message is not None and message.pk not in settled:
-            waiting.append(message)
-    return min(waiting, key=lambda message: message.pk) if waiting else None
-
-
 def has_written(machine: str, entity: str) -> bool:
     """Whether they ever wrote in a thread kept against *entity*, answered or not."""
     return any(not turn.is_outbound for thread in threads_of(machine, entity) for turn in thread.turns())
@@ -52,13 +33,6 @@ def opens_a_thread(machine: str, entity: str) -> bool:
     thread kept against them, or the newest holds nothing we sent."""
     newest = threads_of(machine, entity).last()
     return newest is None or _our_first(newest) is None
-
-
-def _unanswered(thread) -> Message | None:
-    """*thread*'s newest turn of theirs, unless it was closed or an answer of ours follows it."""
-    from openoutsend.emails.contacts import unanswered
-
-    return unanswered(thread.turns().select_related("thread__mailbox"))
 
 
 def open_thread(machine: str, entity: str, mailbox, to_address: str, subject: str, body: str,
@@ -78,17 +52,33 @@ def open_thread(machine: str, entity: str, mailbox, to_address: str, subject: st
 
 
 def answer(message: Message, body: str, *, prompt: str = "", unsubscribe_url: str = "") -> Message:
-    """Send *body* as the answer to *message*, in its thread, from the box it reached."""
-    from openoutsend.emails.threads import message_ids
+    """Send *body* as the answer to *message*, in its thread, from the box it reached.
 
+    It answers whatever they wrote before *message* too, in any thread. When they have
+    written again since, nothing is sent and it raises: whoever wrote *body* had not read
+    that. A refused send raises (`sender.Refused`), and *message* goes on waiting. Mail that
+    was filed ``unrelated`` is a turn once it is answered.
+    """
+    from openoutsend.emails.contacts import wrote_since
+    from openoutsend.emails.models import Kind
+    from openoutsend.emails.threads import message_ids
+    from openoutsend.errors import OutsendError
+
+    if (newer := wrote_since(message)) is not None:
+        raise OutsendError(f"{message.from_address} has written again since message {message.pk}: "
+                           f"read message {newer.pk}, and answer that one")
     thread = message.thread
     chain = message_ids(thread)
-    return _send(
+    sent = _send(
         thread.mailbox, message.from_address, _reply_subject(thread), body,
         thread=thread, prompt=prompt, unsubscribe_url=unsubscribe_url,
         in_reply_to=chain[-1] if chain else None,
         references=" ".join(chain) or None,
     )
+    if message.kind == Kind.UNRELATED:
+        message.kind = Kind.HUMAN_REPLY
+        message.save(update_fields=["kind"])
+    return sent
 
 
 def follow_up(machine: str, entity: str, to_address: str, body: str, *, prompt: str = "",
@@ -132,12 +122,14 @@ def _reply_subject(thread, ours: str = "") -> str:
     included; with none it takes their first message's subject, decoded, since a
     received subject is stored as it came.
     """
+    from openoutsend.emails.parsing import decoded_subject
+
     opener = _our_first(thread)
     if opener is None and ours:
         return ours
     if opener is None:
         opener = thread.messages.order_by("sent_at", "pk").first()
-    subject = _decoded(opener.subject) if opener else ""
+    subject = decoded_subject(opener.subject) if opener else ""
     return subject if subject.lower().startswith("re:") else f"Re: {subject}"
 
 
@@ -146,10 +138,3 @@ def _our_first(thread) -> Message | None:
     from openoutsend.emails.models import Direction
 
     return thread.turns().filter(direction=Direction.OUTBOUND).first()
-
-
-def _decoded(subject: str) -> str:
-    """*subject* with any RFC 2047 encoded words read back to text."""
-    from email.header import decode_header, make_header
-
-    return str(make_header(decode_header(subject)))

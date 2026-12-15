@@ -25,7 +25,7 @@ from openoutsend.leads.states import (
 )
 from openoutsend.send_pass import _what_is_holding, run_send_pass
 from openoutsend.tests.emails import maillog
-from openoutsend.tests.factories import DealFactory, LeadFactory, put_in_state
+from openoutsend.tests.factories import DealFactory, LeadFactory, answering, put_in_state
 
 pytestmark = pytest.mark.django_db
 
@@ -84,7 +84,7 @@ def _in_thread(box, state, address="lead@acme.com", sequence=COLD, lead=None):
     put_in_state(deal, state)
     maillog.outbound(box, thread=deal.thread, to=deal.lead.email, step=0, subject="Hi",
                      sent_at=timezone.now() - timedelta(days=7))
-    return deal
+    return answering(deal)
 
 
 def _replied(box, address="lead@acme.com", **kwargs):
@@ -255,7 +255,7 @@ def test_a_deal_that_arrived_with_every_step_past_its_grace_is_closed_and_counte
 def test_every_thread_that_replied_is_answered(steps):
     box = maillog.mailbox()
     first = _replied(box)
-    _replied(box)
+    _replied(box, "other@acme.com")
 
     result = run_send_pass()
 
@@ -282,7 +282,7 @@ def test_a_turn_that_ends_the_conversation_is_counted_and_sends_nothing(steps):
 def test_a_failed_reply_costs_only_its_own_conversation(steps):
     box = maillog.mailbox()
     failing = _replied(box)
-    _replied(box)
+    _replied(box, "other@acme.com")
     steps.deliver.side_effect = [OSError("smtp said no"), None]
 
     result = run_send_pass()

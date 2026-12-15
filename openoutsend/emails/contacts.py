@@ -8,6 +8,22 @@ any machine, oldest first. That is what an agent writing to them reads
 (``core/agents/history.py``), so a "not now, try in March" said in one sequence is read
 by every other that sells the same thing.
 
+**When their last message needs a reply, it gets one, written from the whole history**
+(``waiting``). It needs one until a reply of ours follows it, in whatever thread, or until
+it is closed as needing none (``close``). So a reply covers everything they wrote before
+it. A step, an email that opens its own thread and a send the receiver refused are no
+reply (``is_an_answer``). What came last is told by the order things were stored in, never
+by the date an email carries: one written before our reply and read after it was not
+read by whoever replied.
+
+**Each contact has one answerer**, an entity of one machine, or nobody, and then a person
+answers. A machine that answers replies claims a contact with its first email to them,
+a host may take one over, and an entity that ends releases its own. Which thread they
+wrote in decides nothing.
+
+**An entity's contacts are the one at its address and any it answers at another**
+(``contacts_of``): an address may be corrected while a message from the old one waits.
+
 **The product is the config's** (``SiteConfig.product_key``): every lookup by address
 here is of the contact the run in force writes to. What someone told one seller is not
 another's to read, so two products writing to one address share no message, no fact and
@@ -29,12 +45,14 @@ box itself.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from email.utils import parseaddr
 
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from openoutsend.core.config import current
-from openoutsend.emails.models import Contact, Direction, Kind, Message
+from openoutsend.emails.models import Contact, DeliveryEvent, Direction, Kind, Message
 from openoutsend.emails.models.maillog import TURN_KINDS
 
 
@@ -60,71 +78,170 @@ def ensure_contact(address: str) -> Contact | None:
     return Contact.objects.get_or_create(product=current().product_key, address=address)[0]
 
 
-def timeline(address: str) -> list[Message]:
-    """Every turn with the person at *address* about the product, in the order it happened."""
-    address = normalize(address)
-    if not address:
-        return []
+def contacts_of(address: str, *, answered_by: tuple | None = None):
+    """The contacts of the person at *address* about the product: the one there and, with
+    *answered_by*, a machine's name and an entity, any other that entity answers, one at an
+    address they had before it was corrected."""
+    theirs = Q(address=normalize(address)) & ~Q(address="")
+    if answered_by is not None:
+        machine, entity = answered_by
+        theirs |= Q(answerer_machine=machine, answerer_entity=str(entity))
+    return Contact.objects.filter(theirs, product=current().product_key)
+
+
+def timeline(address: str, *, answered_by: tuple | None = None) -> list[Message]:
+    """Every turn with the person at *address* about the product (``contacts_of``), in the
+    order it happened."""
     return list(
         Message.objects
-        .filter(contact__product=current().product_key, contact__address=address,
-                kind__in=TURN_KINDS)
+        .filter(contact__in=contacts_of(address, answered_by=answered_by), kind__in=TURN_KINDS)
         .order_by("sent_at", "pk")
     )
 
 
-def owed_an_answer(address: str) -> Message | None:
-    """The message of theirs the person at *address* is still owed an answer to, if any:
-    their newest turn in the timeline, not closed, with no answer of ours after it.
+# ── What waits for an answer ──
+
+# What a send the receiver refused at the door records (``delivery_policy.record_failure``).
+_REFUSED_AT_SEND = (
+    DeliveryEvent.Status.DEFERRED, DeliveryEvent.Status.REJECTED, DeliveryEvent.Status.ERROR,
+)
+
+
+def waiting(address: str | None = None, *, answered_by: tuple | None = None):
+    """The messages that wait for a reply about the product, at most one per contact, in the
+    order they reached us: of the person at *address* (``contacts_of``), or everyone's when
+    none is given.
+
+    A contact's is the last thing they wrote, unless it was closed or a reply of ours
+    followed it. A bounce or an out-of-office is nothing they wrote.
+    """
+    messages = _unanswered().filter(contact__product=current().product_key)
+    if address is not None:
+        messages = messages.filter(contact__in=contacts_of(address, answered_by=answered_by))
+    return messages.select_related("contact", "thread__mailbox").order_by("pk")
+
+
+def _unanswered():
+    """The last message of each contact's, where it was not closed and no reply of ours
+    followed it. One closed later covers it, an opt-out among them."""
+    theirs = Q(direction=Direction.INBOUND, kind=Kind.HUMAN_REPLY)
+    since = Message.objects.filter(contact=OuterRef("contact"), pk__gt=OuterRef("pk"))
+    return (
+        Message.objects
+        .filter(theirs, closed_at__isnull=True)
+        .exclude(Exists(since.filter(theirs | Q(closed_at__isnull=False))))
+        .exclude(Exists(_replies(since)))
+    )
+
+
+def _replies(messages):
+    """The ones among *messages* that are a reply of ours to what they wrote before it.
+
+    A step of a sequence (a send that records its ``step``) is none: it was going on its
+    day whoever wrote. Neither is an email that opens its own thread, which is about
+    something else, nor a send the receiver refused at the door, whose row records an
+    attempt nobody received.
+    """
+    events = DeliveryEvent.objects.filter(message=OuterRef("pk"))
+    return messages.filter(
+        Exists(Message.objects.filter(thread=OuterRef("thread"), pk__lt=OuterRef("pk"))),
+        ~Exists(events.filter(status__in=_REFUSED_AT_SEND))
+        | Exists(events.filter(status=DeliveryEvent.Status.ACCEPTED)),
+        direction=Direction.OUTBOUND, step__isnull=True,
+    )
+
+
+def is_an_answer(ours: Message) -> bool:
+    """Whether the send *ours* is a reply to what they wrote before it (``_replies``)."""
+    return _replies(Message.objects.filter(pk=ours.pk)).exists()
+
+
+def wrote_since(message: Message) -> Message | None:
+    """What the same person wrote after *message* that waits for a reply, if anything: a
+    reply to *message* would pass for one to it."""
+    if message.contact_id is None:
+        return None
+    return _unanswered().filter(contact=message.contact_id, pk__gt=message.pk).first()
+
+
+def owed_an_answer(address: str, *, answered_by: tuple | None = None) -> Message | None:
+    """The message of the person at *address* (``contacts_of``) that waits for an answer, if
+    any.
 
     This is what the guard on every automated send reads, across the product's machines:
     nobody owed an answer gets a follow-up, a step or a one-off.
     """
-    return unanswered(timeline(address))
+    return waiting(address, answered_by=answered_by).last()
 
 
-def unanswered(turns) -> Message | None:
-    """The newest of their messages among *turns*, oldest first, unless it was closed or
-    an answer of ours follows it."""
-    waiting = None
-    for turn in turns:
-        if not turn.is_outbound:
-            waiting = turn if turn.closed_at is None else None
-        elif waiting is not None and is_an_answer(turn):
-            waiting = None
-    return waiting
+def owed_addresses() -> set[str]:
+    """The address of everyone owed an answer about the product."""
+    return set(waiting().order_by().values_list("contact__address", flat=True).distinct())
 
 
-def is_an_answer(ours: Message) -> bool:
-    """Whether a send of ours answers what they wrote before it.
+def who_is_owed() -> Callable[..., bool]:
+    """``owed_an_answer`` for a caller with many to check: one query now, and a function of
+    the same arguments that says whether they are owed one."""
+    owed = set(waiting().order_by().values_list(
+        "contact__address", "contact__answerer_machine", "contact__answerer_entity").distinct())
+    addresses = {address for address, _, _ in owed}
+    answerers = {(machine, entity) for _, machine, entity in owed if machine}
 
-    A step of a sequence (a send that records its ``step``) does not: it was going on
-    its day whoever wrote. Neither does an email that opens its own thread, which is
-    about something else, nor a send the receiver refused at the door, whose row records
-    an attempt nobody received.
-    """
-    return ours.step is None and not ours.opens_its_thread and not ours.never_left
+    def is_owed(address: str, *, answered_by: tuple | None = None) -> bool:
+        if normalize(address) in addresses:
+            return True
+        return answered_by is not None and (answered_by[0], str(answered_by[1])) in answerers
+
+    return is_owed
 
 
 def close(message: Message) -> None:
-    """Settle *message* of theirs with no answer: nobody is owed one for it, and no model
-    is asked about it. One already closed keeps its time."""
+    """Say *message* of theirs needs no reply, nor anything they wrote before it: nobody is
+    owed one, and no model is asked about it. One already closed keeps its time."""
     if message.closed_at is None:
         message.closed_at = timezone.now()
         message.save(update_fields=["closed_at"])
 
 
-def owed_addresses() -> set[str]:
-    """The address of everyone owed an answer about the product, for a caller with many
-    to check."""
-    wrote = (
+# ── Who answers them ──
+
+
+def claim(address: str, machine: str, entity) -> bool:
+    """Make *entity* of *machine* the one who answers the person at *address*, if nobody is.
+    Whether it is now."""
+    contact = ensure_contact(address)
+    if contact is None:
+        return False
+    Contact.objects.filter(pk=contact.pk, answerer_machine="").update(
+        answerer_machine=machine, answerer_entity=str(entity))
+    return Contact.objects.filter(
+        pk=contact.pk, answerer_machine=machine, answerer_entity=str(entity)).exists()
+
+
+def take_over(address: str, machine: str, entity) -> None:
+    """Make *entity* of *machine* the one who answers the person at *address*, whoever was."""
+    contact = ensure_contact(address)
+    if contact is not None:
+        Contact.objects.filter(pk=contact.pk).update(answerer_machine=machine, answerer_entity=str(entity))
+
+
+def release(machine: str, entity) -> None:
+    """Leave nobody to answer whoever *entity* of *machine* answered: it is over."""
+    (Contact.objects
+     .filter(answerer_machine=machine, answerer_entity=str(entity))
+     .update(answerer_machine="", answerer_entity=""))
+
+
+def sender_is_answered(message: Message) -> bool:
+    """Whether somebody answers whoever sent the received *message*, about the product of the
+    box it came to: what they write there is part of the conversation, in a thread of their
+    own too."""
+    return (
         Contact.objects
-        .filter(product=current().product_key,
-                messages__direction=Direction.INBOUND, messages__kind=Kind.HUMAN_REPLY)
-        .values_list("address", flat=True)
-        .distinct()
+        .filter(product=_product_of_box(message.mailbox_id), address=normalize(message.from_address))
+        .exclude(answerer_machine="")
+        .exists()
     )
-    return {address for address in wrote if owed_an_answer(address) is not None}
 
 
 # ── Whose a message is ──

@@ -3,16 +3,20 @@ states may be emails and waits, and the machine may answer whoever writes.
 
 A handler runs with nothing but the entity, so it asks the machine that is running it
 (`running()`) for the rest: who the entity is (`Person`), since when it has rested where it
-is, what is waiting in its threads, the folder its emails are in, and the send.
+is, what they wrote that it is to answer, the folder its emails are in, and the send.
 
 A machine given a `Reply` answers in every state: the handler it runs for a state
 (`handler_of`) is the reply turn when a message of the entity's waits, and the state's
 own otherwise. The conditions of the state's edges are tried before either.
 
-**No automated email goes to someone owed an answer** (`_sendable_address`): a message
-of theirs nothing of ours has answered, in any machine that sells the same product
-(`emails/contacts.py`), one that waits for a person included. The answer to it is the one
-email that may go, and a message closed without one holds nothing.
+**One entity answers a person, whatever thread they write in** (`emails/contacts.py`): the
+first to write to them in a machine with a `Reply` (`claim`), or the one a host says
+(`take_over`), until it reaches a final state.
+
+**No automated email goes to someone owed an answer** (`_sendable_address`): the last thing
+they wrote about the product, in any thread, needs a reply, one that waits for a person
+included. The answer to it is the one email that may go, and a message closed
+without one holds nothing.
 
 `progress` stops after a move back to a state it already left, so it takes at most one
 reply turn per call.
@@ -170,32 +174,55 @@ class MailMachine(Machine):
 
         return is_suppressed(self.person(entity).address)
 
-    def incoming(self, entity):
-        """The message of *entity*'s waiting for this machine's answer, or ``None``.
+    def _who(self, entity) -> dict:
+        """Who *entity* is to `emails/contacts.py`, whose every question about a person takes
+        both: its address, and itself as the answerer of any contact at an older one."""
+        person = self.person(entity)
+        return {"address": person.address, "answered_by": (self.name, person.key)}
 
-        Nobody on the suppression list is owed one, and a message a logged move names in
-        ``answering`` is settled for the model: it was answered, or it waits for a person.
-        """
+    def incoming(self, entity):
+        """The message *entity* is to answer, or ``None``: the last one, in any thread, from
+        whoever it answers (``Contact.answerer_machine``), at whatever address they had, when
+        it needs a reply. Nobody on the suppression list is owed an answer."""
+        from openoutsend.emails.contacts import waiting
+
         if self.suppressed(entity):
             return None
-        key = self.person(entity).key
-        message = channel.incoming(self.name, key)
-        if message is None:
-            return None
-        settled = self._settled(key)
-        return channel.incoming(self.name, key, settled=settled) if settled else message
+        return waiting(**self._who(entity)).filter(
+            contact__answerer_machine=self.name, contact__answerer_entity=str(self.person(entity).key)).last()
 
-    def _settled(self, key) -> frozenset:
-        """The ids of the messages the moves of the entity *key* were about."""
-        about = ((move.decision or {}).get("answering") for move in self.history(key))
-        return frozenset(message_id for message_id in about if message_id)
+    def claim(self, entity) -> None:
+        """Make *entity* the one who answers the person, if this machine answers and nobody
+        else does. Every email it sends claims, so the first does."""
+        from openoutsend.emails.contacts import claim
+
+        if self.reply is not None:
+            person = self.person(entity)
+            claim(person.address, self.name, person.key)
+
+    def take_over(self, entity) -> None:
+        """Make *entity* the one who answers the person, whoever did: a host's call, when
+        somebody another machine wrote to becomes this one's."""
+        from openoutsend.emails.contacts import take_over
+
+        person = self.person(entity)
+        take_over(person.address, self.name, person.key)
+
+    def _apply(self, current, state, handler, result, decided_by, entity):
+        """Write the move, and with it leave whoever an entity that ended was answering."""
+        from openoutsend.emails.contacts import release
+
+        move = super()._apply(current, state, handler, result, decided_by, entity)
+        if self.states(move.to_state).is_final:
+            release(self.name, move.entity)
+        return move
 
     def owed_an_answer(self, entity) -> bool:
-        """Whether *entity*'s address is owed an answer: a message of theirs, in any
-        machine's thread, that nothing of ours has answered. Nobody suppressed is."""
+        """Whether *entity* is owed an answer, by anyone: the last thing they wrote, in any
+        thread, needs a reply. Nobody suppressed is."""
         from openoutsend.emails.contacts import owed_an_answer
 
-        return not self.suppressed(entity) and owed_an_answer(self.person(entity).address) is not None
+        return not self.suppressed(entity) and owed_an_answer(**self._who(entity)) is not None
 
     def has_written(self, entity) -> bool:
         """Whether they ever wrote in a thread kept against *entity*, answered or not."""
@@ -234,19 +261,18 @@ class MailMachine(Machine):
         bring_up_to_date(person.address, profile=person.profile,
                          product=ours.get("product_docs") or "", target=ours.get("campaign_target") or "")
 
-    def conversation(self, entity) -> list:
-        """Every turn with *entity*'s address, in any machine, as the model's message history."""
-        from openoutsend.core.agents.history import messages
+    def timeline(self, entity) -> list:
+        """Every turn with *entity*, in any machine's threads and at whatever address they
+        had, oldest first."""
         from openoutsend.emails.contacts import timeline
 
-        return messages(timeline(self.person(entity).address), now())
+        return timeline(**self._who(entity))
 
     def transcript(self, entity) -> str:
-        """Every turn with *entity*'s address, in any machine, as text, for a session reading a brief."""
+        """The timeline as text, for a session reading a brief."""
         from openoutsend.core.agents.history import transcript
-        from openoutsend.emails.contacts import timeline
 
-        return transcript(timeline(self.person(entity).address), now())
+        return transcript(self.timeline(entity), now())
 
     # ── The sends ──
 
@@ -258,10 +284,12 @@ class MailMachine(Machine):
         """
         to_address = self._sendable_address(entity)
         person = self.person(entity)
-        return channel.open_thread(
+        sent = channel.open_thread(
             self.name, person.key, mailbox, to_address, subject, body,
             prompt=prompt, unsubscribe_url=person.unsubscribe_url,
         )
+        self.claim(entity)
+        return sent
 
     def send_step(self, entity, step, message: str, *, subject: str = "", prompt: str = ""):
         """Send *message*, the email of the folder's file *step*, to *entity*; returns its row.
@@ -277,7 +305,8 @@ class MailMachine(Machine):
                                       step=step, sequence=self.folder.name)
 
     def answer(self, entity, body: str, *, prompt: str = ""):
-        """Send *body* as the answer to *entity*'s incoming message, in its thread."""
+        """Send *body* as the answer to the message *entity* is to answer, in its thread. It
+        answers everything they wrote before it too (``channel.answer``)."""
         self._sendable_address(entity, answering=True)
         message = self.incoming(entity)
         if message is None:
@@ -299,8 +328,11 @@ class MailMachine(Machine):
         person = self.person(entity)
         recorded["unsubscribe_url"] = person.unsubscribe_url
         if mailbox is not None and subject and not channel.threads_of(self.name, person.key).exists():
-            return channel.open_thread(self.name, person.key, mailbox, to_address, subject, body, **recorded)
-        return channel.follow_up(self.name, person.key, to_address, body, subject=subject, **recorded)
+            sent = channel.open_thread(self.name, person.key, mailbox, to_address, subject, body, **recorded)
+        else:
+            sent = channel.follow_up(self.name, person.key, to_address, body, subject=subject, **recorded)
+        self.claim(entity)
+        return sent
 
     def _sendable_address(self, entity, *, answering: bool = False) -> str:
         """*entity*'s address, once the guard lets an email go to it: never to someone

@@ -58,6 +58,8 @@ user        their reply, quoted history stripped
 user        the prompt for this message
 ```
 
+**A turn names its thread where the thread changes**, since the history spans several: `[2026-12-01, new email "Your ten leads"]` on the one that opens it, `[2026-12-03, they reply to "Your ten leads"]` or `[2026-12-03, "Your ten leads"]` where the turn before was in another, and the date alone otherwise.
+
 **What was said, never what we were told.** Each send records its rendered prompt on the `Message` (`prompt`, `prompt_path`, `step`), for whoever reads the mail log, but the model never reads it again: an old step's instructions would sit beside today's and disagree with them. Bounces and out-of-office mail are facts about the thread, not turns, and never reach the model. A session deciding in the model's place has no message history, so its brief carries the same history written out as text (`transcript`).
 
 ## What each call returns
@@ -68,11 +70,13 @@ user        the prompt for this message
 
 | `to` | Carries | Effect |
 |---|---|---|
-| the deal's state | `message` | The message is sent in the thread (`References` = every Message-ID in it, `In-Reply-To` = the last), and the turn is logged as a move from the state to itself. |
+| the deal's state | `message` | The message is sent in the thread of their newest message (`References` = every Message-ID in it, `In-Reply-To` = the last), and the turn is logged as a move from the state to itself. |
 | `converted`, `not_interested`, `wrong_fit`, `no_budget`, `has_solution`, `bad_timing`, `unresponsive` | nothing | Nothing is sent. The deal is over, and their message is closed (`Message.closed_at`): nobody is owed an answer to it. |
 | `unsubscribed` | nothing | The same, and the address goes on the account-wide list, which ends the lead's other open deals. |
 
-Each logged turn names the message of theirs it is about (`answering`), and no turn is taken on that message again.
+**When the last thing they wrote needs a reply, a turn is taken, and it covers everything before it**, in whatever thread. It needs one until a reply of ours follows it or it is closed (`contacts.waiting`). When they write again while the model decides, what it decided is dropped and the next run reads that too. Each logged turn names the newest message it read (`answering`). A session that read the brief some time ago may give that id with its answer, which is refused if they have written again since.
+
+**One deal answers a lead**, whichever sequence's email they wrote under: the first that wrote to them, until it ends (`Contact.answerer_machine`, `emails/contacts.py`). Once it has, or its row is gone, a pass gives whoever waits to the oldest open deal that has written to them (`planner.claim_the_unanswered`).
 
 A session can take a turn in the model's place, with no model key: `outsend send --agent-draft` hands the reply over, and `agfsm fire deal-<sequence>:<id> --agent` then `--answer` does the same for one deal. Its message is sent the same way, and the move is logged as decided by `agent`.
 

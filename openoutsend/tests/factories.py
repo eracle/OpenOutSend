@@ -50,6 +50,14 @@ class DealFactory(factory.django.DjangoModelFactory):
                 put_in_state(deal, extracted)
 
 
+def answering(deal):
+    """*deal*, made the one who answers its lead, as its first email makes it."""
+    from openoutsend.leads.lifecycle import machine_of
+
+    machine_of(deal).claim(deal)
+    return deal
+
+
 # ── Sequence folders and the model ──
 
 

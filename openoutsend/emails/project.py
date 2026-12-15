@@ -7,8 +7,8 @@ suppresses the person who asked. Everything it writes is derived from rows that
 never move, so a corrected classification simply clears ``processed_at`` and the
 projection is redone.
 
-A ``human_reply`` is already a turn in its thread, and the deal it belongs to finds
-it there (``machines/channel.py``): there is no second copy of the conversation to
+A ``human_reply`` is already a turn with its contact, and whoever answers them finds it
+waiting there (``emails/contacts.py``): there is no second copy of the conversation to
 keep in step. It is acted on in one case only: its own text carries the footer's
 opt-out word (``asks_to_stop``), which suppresses the address like any other opt-out.
 
@@ -175,8 +175,8 @@ def _honour_opt_out(message: Message, reason: str) -> None:
     """Suppress the address this opt-out came from, for good.
 
     Enforcement is address-level and terminal: the list outlives the deals it ends,
-    so no later ingest can resurrect somebody who asked to stop. The message is closed:
-    the stop is what answers it, so nobody is owed more.
+    so no later ingest can resurrect somebody who asked to stop. The message is closed, and
+    with it what they wrote before: the stop is what answers them, so nobody is owed more.
     """
     from openoutsend.emails.contacts import close
     from openoutsend.leads.suppression import suppress_email

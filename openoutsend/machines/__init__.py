@@ -57,6 +57,11 @@ contact, one per product: its timeline and its facts (`emails/contacts.py`,
 `emails/facts.py`), which every model call about that product reads, whichever machine
 makes it.
 
+**One entity answers a person, whatever thread they write in**: the first to email them in a
+machine with a ``Reply``, or the one a host names (``MailMachine.take_over``), until it
+reaches a final state. When the last thing they wrote needs a reply, the turn is taken: it
+reads everything that passed, and one reply answers it all (`contacts.waiting`).
+
 **Nobody owed an answer gets anything else.** An email's state says "not now" for them, and
 the machine refuses the send (`MailMachine._sendable_address`).
 

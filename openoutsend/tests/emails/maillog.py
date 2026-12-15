@@ -87,6 +87,12 @@ def inbound(box, *, thread=None, sender="lead@acme.com", message_id=None,
     ))
 
 
+def answer(theirs, **options) -> Message:
+    """Our answer to *theirs*, sent in its thread."""
+    options = {"to": theirs.from_address, "body": "Here is the answer.", **options}
+    return outbound(theirs.mailbox, thread=theirs.thread, **options)
+
+
 def _in_its_timeline(message: Message) -> Message:
     """*message*, tied to its contact as a send or a classification ties it."""
     from openoutsend.emails import contacts

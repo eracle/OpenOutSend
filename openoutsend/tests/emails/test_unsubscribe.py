@@ -45,7 +45,7 @@ from openoutsend.leads.states import CLOSING, NOT_INTERESTED, UNSUBSCRIBED, awai
 from openoutsend.leads.suppression import suppress_email
 from openoutsend.tests.emails import maillog
 from openoutsend.tests.emails.fake_imap import RECEIVED_AT, FakeIMAP, message
-from openoutsend.tests.factories import DealFactory, LeadFactory, model_saying, sequence_folder
+from openoutsend.tests.factories import DealFactory, LeadFactory, answering, model_saying, sequence_folder
 
 SENDER = "s@infra.com"
 ALIAS = "s+unsub@infra.com"
@@ -206,7 +206,7 @@ def _written_to(box, *, state=CLOSING, sequence="cold", email="p@corp.com"):
     )
     Thread.objects.filter(pk=sent.thread_id).update(
         machine=machine_name(deal.sequence), entity=str(deal.pk))
-    return deal
+    return answering(deal)
 
 
 def _reply(body, uid=7):

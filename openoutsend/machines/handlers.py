@@ -62,9 +62,9 @@ class Turn(Decision):
         ),
     )
     answering: SkipJsonSchema[int | None] = None
-    """The stored id of the message of theirs the turn is about, set by the machine. No
-    turn is taken on a message a logged move names here, so a state's own handler that
-    reads one logs it under the same name."""
+    """The stored id of the message of theirs the turn is about, the newest it read, logged
+    with the move. Set for the model as it is asked; a session that read them some time ago
+    may name it. The turn is not taken once they have written again."""
 
 
 # ── A wait ──
@@ -137,15 +137,18 @@ class Wait(Handler):
 class Reply:
     """That a machine answers whoever writes, in every state (``MailMachine(reply=)``).
 
-    When a message of an entity's waits for an answer, the model takes one turn ahead
-    of the state's own handler, and after the conditions of the state's edges:
+    When the last thing they wrote, in whatever thread, needs a reply
+    (``MailMachine.incoming``), the model reads everything that passed and takes one turn,
+    ahead of the state's own handler and after the conditions of the state's edges:
 
     * it answers, and the entity stays where it is (a move from the state to itself,
-      its message sent);
+      its message sent, in the thread of their newest);
     * it moves the entity along one of the state's ``ON_REPLY`` edges, with nothing sent.
       The model reads each state it may choose with its description, so when to choose
-      one is written there. Their message is closed (``contacts.close``): nobody is owed
-      an answer to it.
+      one is written there. Nobody is owed an answer to what they wrote.
+
+    Either way the turn covers everything they had written. When they write again while the
+    model decides, what it decided is dropped, and the next run reads that too.
 
     How to answer is the folder's ``reply.j2``, or the state's own ``<state>.reply.j2``
     (``MailMachine(folder=)``), rendered with the person's variables. Whether a turn may be
@@ -153,19 +156,19 @@ class Reply:
 
     A state is named here by its stored value or as the state itself:
 
-    ``leaves`` are the states that take no reply turn (one whose own handler reads the
-    reply, one nobody was written to from yet).
+    ``leaves`` are the states that take no reply turn (one nobody was written to from yet,
+    or one whose own handler reads the reply, which then closes it).
 
     ``suppresses`` is the state for whoever asks to be left alone: choosing it puts their
     address on the suppression list, which every machine reads before a send.
 
-    ``hands_over`` is the state in which a person answers them. Choosing it leaves their
-    message owed an answer, so no automated email goes to them until that person has given
-    it or closed the message. It takes no reply turn: what they write there joins the first.
+    ``hands_over`` is the state in which a person answers them. Choosing it closes nothing:
+    what they wrote goes on waiting, so no automated email goes to them until that person
+    has answered or closed it. It takes no reply turn: what they write there joins the first.
 
     ``silent`` are the states where a turn may stay and send nothing, for a message that
-    needs no answer (thanks, a thumbs up). Their message is closed, as by a move to another
-    state. In any other state a turn that stays with no message is refused.
+    needs no answer (thanks, a thumbs up). It is closed, as by a move to another state. In
+    any other state a turn that stays with no message is refused.
 
     ``schema`` is the turn's own ``Turn`` subclass, for one that says more than where
     it goes. ``refuses`` is a function of the entity and the turn that returns why this
@@ -224,7 +227,7 @@ class Reply:
 
     def _taken(self, entity, turn: Turn, state) -> None:
         """Do what *turn* says in *state*: name the message it is about, then answer it, or
-        settle it for the state the entity goes to."""
+        close it for the state the entity goes to."""
         from openoutsend.emails.contacts import close
         from openoutsend.machines.machine import running
 
@@ -235,6 +238,9 @@ class Reply:
             raise OutsendError(f"{machine.person(entity).address} is on the suppression list")
         if message is None:
             raise OutsendError(f"{machine.entity_name(entity)} has no message waiting for an answer")
+        if _is_unread(message, turn):
+            raise OutsendError(f"{machine.entity_name(entity)} has written again since message {turn.answering}: "
+                               "read everything and decide again")
         # The model's turn was checked as it was made; a session's is checked here.
         if self.refuses is not None and (why := self.refuses(entity, turn)):
             raise OutsendError(why)
@@ -311,9 +317,10 @@ class ModelTurn(Decide):
     def ask(self, prompt, entity, schema):
         """Put *prompt* to the install's model, inside the machine's frame for the entity and
         after everything that passed with them as its message history, once the facts about
-        them are up to date."""
+        them are up to date. A reply's turn names the newest of their messages in it."""
+        from openoutsend.core.agents.history import messages
         from openoutsend.core.llm import get_llm_model, run_agent_sync
-        from openoutsend.machines.machine import running
+        from openoutsend.machines.machine import now, running
 
         machine = running()
         machine.bring_facts_up_to_date(entity)
@@ -321,14 +328,28 @@ class ModelTurn(Decide):
             schema = _refusing(schema, entity, self.refuses)
         # The frame goes ahead of the agent's own instructions, which say what the turn decides.
         framed = [machine.frame(entity), self.asks]
+        turns = machine.timeline(entity)
         with self.agent.override(instructions=framed):
             run = self.agent.run(prompt, deps=entity, output_type=schema, model=get_llm_model(),
-                                 message_history=machine.conversation(entity) or None,
+                                 message_history=messages(turns, now()) or None,
                                  model_settings={"timeout": 60})
-            return run_agent_sync(run).output
+            decision = run_agent_sync(run).output
+        if isinstance(decision, Turn):
+            # The highest id, not the last by date: a message may reach us after a later one.
+            decision.answering = max((turn.pk for turn in turns if not turn.is_outbound), default=None)
+        return decision
 
     def run(self, entity, targets: tuple):
-        return self._logged(super().run(entity, self.offers(targets)))
+        """What the model decides, or "not now" for a reply's turn when they wrote again while
+        it was deciding: the next run reads that too."""
+        from openoutsend.machines.machine import running
+
+        decision = super().run(entity, self.offers(targets))
+        if isinstance(decision, Turn):
+            message = running().incoming(entity)
+            if message is not None and _is_unread(message, decision):
+                return None
+        return self._logged(decision)
 
     def parse(self, answer, targets: tuple):
         return self._logged(super().parse(answer, self.offers(targets)))
@@ -366,6 +387,12 @@ def written_out(entity, prompt: str) -> str:
 def names(name, state) -> bool:
     """Whether *name* (a state, its stored value or its name) is *state*."""
     return name in (state, state.value, state.name)
+
+
+def _is_unread(message, turn: Turn) -> bool:
+    """Whether *message* reached us after the newest one *turn* says it read. A turn that
+    names none has read everything."""
+    return turn.answering is not None and message.pk > turn.answering
 
 
 def _how_to_answer(entity, state) -> str:

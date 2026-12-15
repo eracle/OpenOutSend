@@ -20,13 +20,15 @@ Two rules carry the correctness here, and neither is the cursor:
 **Only our own conversation is stored.** A mailbox is a person's real mailbox, and
 mirroring everything that lands in it would make a CRM out of their private mail —
 and a large one, on a box with years of history. A message is recorded when — and
-only when — one of four things is true:
+only when — one of five things is true:
 
 - it names a Message-ID this box minted (``References``/``In-Reply-To``), which is
   the hidden id every send carries;
 - it is addressed to the ``+unsub`` alias, which is how a client's unsubscribe
   button arrives and carries no threading headers at all;
 - it comes from an address this box has written to;
+- it comes from someone a machine answers (``Contact.answerer_machine``), written to
+  from another box or not yet;
 - it is a non-delivery report. A bounce arrives from the receiver's own daemon,
   quotes our headers in a body part rather than in the envelope, and is the one
   piece of mail that is unambiguously about a send of ours even when nothing in
@@ -35,8 +37,8 @@ only when — one of four things is true:
 The rule about *addresses we have written to* is what keeps the repair property
 that matters. A reply whose threading headers we mis-read is still stored — it
 came from someone we mailed — so a corrected rule re-reads it and recovers the
-conversation. What is skipped is mail from people this box has never written to,
-which no threading fix could have turned into one of our replies.
+conversation. What is skipped is mail from people nobody here has anything to do
+with, which no threading fix could have turned into one of our replies.
 
 Skipped messages are counted and logged, never silently passed: the walk says how
 much of the box it declined to keep, so "we hold nothing about this" and "nothing
@@ -51,7 +53,7 @@ from imapclient import IMAPClient
 from imapclient.exceptions import IMAPClientError
 
 from openoutsend.emails import parsing, threads
-from openoutsend.emails.models import Direction, FolderCoverage, Message
+from openoutsend.emails.models import Contact, Direction, FolderCoverage, Message
 
 logger = logging.getLogger(__name__)
 
@@ -169,7 +171,7 @@ def record(mailbox, msg, message_id: str, raw: bytes, *, folder: str,
 def _is_our_conversation(mailbox, msg) -> bool:
     """Whether this message belongs to outreach this box started.
 
-    The four rules in the module docstring, cheapest first. All of them are
+    The five rules in the module docstring, cheapest first. All of them are
     answered from headers alone, so a message we are not keeping never costs a
     body fetch — and a stranger's mail costs one header read and nothing else.
     """
@@ -187,9 +189,12 @@ def _is_our_conversation(mailbox, msg) -> bool:
         return True
 
     sender = parsing.sender_address(msg)
-    return bool(sender) and Message.objects.filter(
-        mailbox=mailbox, direction=Direction.OUTBOUND, to_address=sender,
-    ).exists()
+    if not sender:
+        return False
+    return (
+        Message.objects.filter(mailbox=mailbox, direction=Direction.OUTBOUND, to_address=sender).exists()
+        or Contact.objects.filter(address=sender).exclude(answerer_machine="").exists()
+    )
 
 
 # ── Coverage ──────────────────────────────────────────────────────

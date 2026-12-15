@@ -21,7 +21,7 @@ from openoutsend.planner import (
     waiting_to_open,
 )
 from openoutsend.tests.emails import maillog
-from openoutsend.tests.factories import DealFactory, LeadFactory, put_in_state, sequence_folder
+from openoutsend.tests.factories import DealFactory, LeadFactory, answering, put_in_state, sequence_folder
 
 pytestmark = pytest.mark.django_db
 
@@ -43,7 +43,7 @@ def _in_thread(box, sequence, state, *, email="lead@acme.com", since=None, **kwa
     put_in_state(deal, state, at=since)
     maillog.outbound(box, thread=deal.thread, to=email, step=0,
                      sent_at=timezone.now() - timedelta(days=7))
-    return deal
+    return answering(deal)
 
 
 def _open_window():
@@ -109,15 +109,14 @@ def test_waiting_to_open_is_every_open_deal_not_yet_written_to(two_steps):
 # ── Waiting for an answer ─────────────────────────────────────────
 
 
-def _conversing(box, state=CLOSING, **kwargs):
+def _conversing(box, state=CLOSING, email="lead@acme.com", **kwargs):
     """A deal past its last step, resting in its conversation, its opener sent two hours ago."""
-    deal = DealFactory(lead=LeadFactory(email="lead@acme.com"), state=state, mailbox=box,
-                       **kwargs)
+    deal = DealFactory(lead=LeadFactory(email=email), state=state, mailbox=box, **kwargs)
     deal.thread = Thread.objects.create(mailbox=box, machine=machine_name(deal.sequence),
                                         entity=str(deal.pk))
     deal.save()
-    maillog.outbound(box, thread=deal.thread, sent_at=timezone.now() - timedelta(hours=2))
-    return deal
+    maillog.outbound(box, thread=deal.thread, to=email, sent_at=timezone.now() - timedelta(hours=2))
+    return answering(deal)
 
 
 def test_conversations_waiting_finds_a_thread_whose_newest_turn_is_theirs():
@@ -131,8 +130,7 @@ def test_conversations_waiting_finds_a_thread_whose_newest_turn_is_theirs():
 def test_conversations_waiting_drops_a_thread_we_already_answered():
     box = maillog.mailbox()
     deal = _conversing(box)
-    maillog.inbound(box, thread=deal.thread, sent_at=timezone.now() - timedelta(hours=1))
-    maillog.outbound(box, thread=deal.thread)
+    maillog.answer(maillog.inbound(box, thread=deal.thread, sent_at=timezone.now() - timedelta(hours=1)))
 
     assert conversations_waiting() == []
 
@@ -187,7 +185,7 @@ def test_a_step_is_not_due_to_someone_owed_an_answer(two_steps):
 
     assert due_deals() == []
 
-    maillog.outbound(box, thread=deal.thread, sent_at=theirs.sent_at + timedelta(minutes=5))
+    maillog.answer(theirs)
 
     assert due_deals() == [deal]
 
@@ -206,7 +204,7 @@ def test_nobody_suppressed_is_owed_an_answer():
 def test_conversations_waiting_answers_the_oldest_reply_first():
     box = maillog.mailbox()
     waited = _conversing(box)
-    fresh = _conversing(box)
+    fresh = _conversing(box, email="fresh@acme.com")
     maillog.inbound(box, thread=waited.thread, sent_at=timezone.now() - timedelta(hours=1))
     maillog.inbound(box, thread=fresh.thread)
 

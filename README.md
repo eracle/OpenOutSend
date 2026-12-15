@@ -122,8 +122,8 @@ ends one deal, and `--answer unsubscribed` honours a request to be left alone.
 checked or pinged, since a key that will never be spent is not a reason to stop.
 
 **A reply is placed by the ids it names, and with none the store holds, by who sent it**: it joins the
-thread of the newest email this box sent them, and whoever keeps that thread answers it. A provider
-that replaces the Message-ID of a send and a mail client that drops `References` no longer lose a reply.
+thread of the newest email this box sent them. A provider that replaces the Message-ID of a send and a
+mail client that drops `References` no longer lose a reply.
 
 **`outsend file --message ID --lead ID` places a reply nothing could**: an answer to mail this install
 did not send, from an address it never wrote to, is read as `unrelated`. Whoever sent that mail knows
@@ -175,6 +175,15 @@ suppression list. An answer is a move, so the step that follows falls due its da
 answer. After the last send the deal rests in `closing`, where a reply is still answered, and **five
 working days of silence close it** as `unresponsive`, counted from the last move and never while a
 message waits for an answer. Nothing nudges between steps: a second touch is a second step file.
+
+**The conversation is with the person, not inside a thread.** A lead in two sequences is answered by
+one deal, the first that wrote to them, until it ends or is deleted, and then by the other: whichever
+email they press Reply on, or if they write a new one. When the last thing they wrote needs a reply, the
+model reads everything that passed and one reply answers it all, in the thread of that message. It
+needs one until we reply or a turn finds it needs none, and a step or an email about something else is
+no reply. If they write again while the reply is being written, it is dropped and written again from
+everything. An answer by hand (`machines.channel.answer`) covers everything they wrote before it too,
+and is refused if they have written again since.
 
 **Nobody owed an answer is sent anything else.** A lead with a message of theirs unanswered, in any
 sequence, gets no step until they have their answer: the model's, or a person's in an install that
@@ -241,8 +250,9 @@ outsend send --sequence after-a-demo                    # or in this one alone
   `"stop": true` ends the deal where it stands, as `stopped`.
 - **A pass sends every sequence**, cold among them, in one queue, longest due first, because they all
   spend the same boxes' cap, spacing and window, and **at most one message per address**. `--sequence
-  F` narrows a pass to `F`, its replies included: a reply in another sequence waits for a pass of
-  its own, on the config that says whether it is answered. Reading the mail is never narrowed.
+  F` narrows a pass to `F`, its replies included: whoever an open deal of another sequence answers
+  waits for a pass that names that one, or none, on the config that says whether it is answered,
+  even if they wrote under an email of `F`. Reading the mail is never narrowed.
 - **A folder can say how its replies are answered**, in one more file, `reply[-<days>d].j2`: the
   prompt the model answers replies from, in any state, rendered like a step, and the working days of
   silence that close the deal after its last step. Without it the built-in prompt, which says when a
@@ -346,7 +356,7 @@ came across with the transport now assert against this side's own models.
 | `openoutsend/sequences/` | the built-in cold sequence, one prompt file per step |
 | `openoutsend/leads/lifecycle.py` | the deal machine ([AgenticFSM](https://github.com/eracle/AgenticFSM)): a sequence folder read as a machine, one per folder, with a wait and a send per step, then a closing wait when the install answers replies, which it does in every state; the state and a log of each move live in the library's `agentic_fsm_*` tables under `deal-<sequence>`. `agfsm --machine openoutsend.leads.lifecycle:cold show` prints one |
 | `openoutsend/leads/conversing.py` | a deal's reply turn: what the model may return, and what a turn records |
-| `openoutsend/machines/` | what any AgenticFSM machine whose entities have an address, a deal or not, needs to write to them. A `Folder` of email files gives the machine a state per file: the email goes on its day, as written or written by the model from the file, and the entity moves to the next state. The edges are code, each taken because its state's email was sent, because a function says so, or because the model chose it on a reply (`ON_REPLY`). A `Person` subclass says who an entity is: the address, the clock, what is known about them and what the files may name. A `Wait` says "not now" for a time counted from the entity's newest move in the library's log, then moves it on. `MailMachine(reply=Reply())` answers whoever writes, in every state, ahead of the state's own handler, from the folder's `reply.j2` or the state's `<state>.reply.j2`: the model answers in the thread and the entity stays (a logged move from the state to itself), says `stop` (the address is suppressed, in every machine), leaves the message for a person where the turn's schema allows it, or takes one of the state's `ON_REPLY` edges. **Nobody owed an answer gets anything else**: an email's state waits, and the machine refuses any send but the answer. `MailMachine` keeps each thread against its machine and entity. `openoutsend.setup()` starts Django for a program that calls any of this in its own process. The docstring of `machines/__init__.py` has an example |
+| `openoutsend/machines/` | what any AgenticFSM machine whose entities have an address, a deal or not, needs to write to them. A `Folder` of email files gives the machine a state per file: the email goes on its day, as written or written by the model from the file, and the entity moves to the next state. The edges are code, each taken because its state's email was sent, because a function says so, or because the model chose it on a reply (`ON_REPLY`). A `Person` subclass says who an entity is: the address, the clock, what is known about them and what the files may name. A `Wait` says "not now" for a time counted from the entity's newest move in the library's log, then moves it on. `MailMachine(reply=Reply())` answers whoever writes, in every state, ahead of the state's own handler, from the folder's `reply.j2` or the state's `<state>.reply.j2`: the model answers in the thread and the entity stays (a logged move from the state to itself), or takes one of the state's `ON_REPLY` edges, among them the state that suppresses the address in every machine and the one where a person answers. **One entity answers a person, whatever thread they write in**: the first to email them, or the one a host names (`MailMachine.take_over`), until it reaches a final state. **Nobody owed an answer gets anything else**: an email's state waits, and the machine refuses any send but the answer. `MailMachine` keeps each thread against the machine and entity that opened it, where that entity's next email goes. `openoutsend.setup()` starts Django for a program that calls any of this in its own process. The docstring of `machines/__init__.py` has an example |
 | `openoutsend/planner.py` | the send guards: which box may carry a due send, and when the next can go |
 | `openoutsend/settings.py` | this repo's own Django settings — one host of the apps, not the only one |
 | `openoutsend/defaults.py` | what any host takes from it: `APPS`, `state_dir()`, `database()` |

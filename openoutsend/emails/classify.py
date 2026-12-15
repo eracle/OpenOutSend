@@ -111,7 +111,7 @@ def _kind_of(message: Message, msg) -> str:
         return Kind.OPT_OUT
     if _is_auto_reply(msg):
         return Kind.AUTO_REPLY
-    if _joins_a_thread_we_started(message):
+    if _joins_a_thread_we_started(message) or _is_from_someone_answered(message):
         return Kind.HUMAN_REPLY
     return Kind.UNRELATED
 
@@ -174,16 +174,23 @@ def _joins_a_thread_we_started(message: Message) -> bool:
     The whole test — no root matching, no per-deal header search. Threading has
     already placed the message (``threads.assign``); a thread holding an outbound
     message is a conversation we opened, and anything arriving into it from
-    somebody else is a reply. A thread somebody else opened is a conversation too once
-    it is kept against an entity (``Thread.machine``): a host that knows the sender says
-    so there, and a re-run must not take it back.
+    somebody else is a reply. So is what lands in a thread kept against an entity
+    (``Thread.machine``), and a re-run must not take it back.
     """
-    if not message.thread_id:
-        return False
-    if message.from_address == (message.mailbox.from_address or "").lower():
+    if not message.thread_id or _is_from_the_box(message):
         return False
     if message.thread.machine:
         return True
     return Message.objects.filter(
         thread_id=message.thread_id, direction=Direction.OUTBOUND,
     ).exists()
+
+
+def _is_from_someone_answered(message: Message) -> bool:
+    """True when a machine answers whoever sent this (``Contact.answerer_machine``): the
+    conversation is with the person, so mail that opens a thread of its own is a turn of it."""
+    return not _is_from_the_box(message) and contacts.sender_is_answered(message)
+
+
+def _is_from_the_box(message: Message) -> bool:
+    return message.from_address == (message.mailbox.from_address or "").lower()

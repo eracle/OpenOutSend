@@ -19,7 +19,7 @@ from openoutsend.leads.states import CLOSING, machine_name
 from openoutsend.planner import conversations_waiting
 from openoutsend.tests.emails import maillog
 from openoutsend.tests.emails.fake_imap import RECEIVED_AT
-from openoutsend.tests.factories import DealFactory, LeadFactory
+from openoutsend.tests.factories import DealFactory, LeadFactory, answering
 
 REPLY_TO = "eracle@reply.openoutreach.app"
 ROOT = "root@openoutreach.app"
@@ -165,6 +165,7 @@ def test_a_polled_reply_reaches_its_deal_and_is_owed_an_answer():
                        mailbox=box, email_subject="Ten leads", thread=sent.thread)
     Thread.objects.filter(pk=sent.thread_id).update(
         machine=machine_name(deal.sequence), entity=str(deal.pk))
+    answering(deal)
 
     with patch.object(resend, "received_emails",
                       return_value=[_listed("em_1", "r1@corp.com")]), \

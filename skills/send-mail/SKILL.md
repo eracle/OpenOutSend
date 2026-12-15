@@ -134,11 +134,14 @@ to. No count yet — `--agent-draft` is one pass at a time, like a bare `outsend
 **A reply comes before any step**, in an install that holds conversations
 (`OUTSEND_CONVERSATIONS=on`; without it a sequence ends with its last step and a reply is only
 stored). When a lead in their conversation has written back, the
-`draft_pending` is theirs, with `"step": "reply"`, their line's own fields as `fields`, and the whole
-thread followed by how to answer it as `prompt`. Answer with `--body` alone; it goes in their thread
-at once, exempt from the send clocks. Ending the conversation is not an answer this takes — tell the
-operator, who ends it with `agfsm fire deal-<sequence>:<id> --answer <ending>` (`not_interested`,
-`converted`, …; `unsubscribed` for someone who asks to be left alone).
+`draft_pending` is theirs, with `"step": "reply"`, their line's own fields as `fields`, and everything
+that passed with them followed by how to answer it as `prompt`. Answer with `--body` alone; it goes in
+the thread of their newest message at once, exempt from the send clocks, and answers all they wrote in
+that `prompt`. If they write again before you answer, your `--body` is dropped and the
+`draft_pending` comes back with everything in its `prompt`: answer that one. Ending the
+conversation is not an answer this takes — tell the operator, who ends it with `agfsm fire
+deal-<sequence>:<id> --answer <ending>` (`not_interested`, `converted`, …; `unsubscribed` for someone
+who asks to be left alone).
 
 **Don't pass `--agent-draft` unless you intend to answer every `draft_pending` it raises** — a bare
 `outsend send` uses `AI_MODEL` and writes every opener and step itself, which is the right default for

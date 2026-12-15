@@ -361,6 +361,23 @@ class TestAReply:
         assert sent.in_reply_to.startswith("in-")
         assert PendingDraft.objects.count() == 0
 
+    def test_an_answer_written_before_they_wrote_again_is_dropped_and_asked_for_again(
+            self, no_mail, no_model, site_config):
+        box = maillog.mailbox()
+        deal = _wrote_back(box)
+        with pytest.raises(DraftPending):
+            run_send_pass(agent_draft=AgentDraft(active=True))
+        maillog.inbound(box, thread=deal.thread, body="And one left the company.")
+
+        with pytest.raises(DraftPending) as raised:
+            run_send_pass(agent_draft=AgentDraft(active=True, body="Which ones?"))
+
+        assert "And one left the company." in raised.value.payload["prompt"]
+        assert not PendingDraft.objects.get().answered
+        with patch("openoutsend.emails.sender._deliver"):
+            assert run_send_pass(agent_draft=AgentDraft(active=True, body="Who left?")).answered == 1
+        assert not deal.thread.messages.filter(body_text="Which ones?").exists()
+
     def test_the_answer_is_the_turn_logged_as_decided_by_the_agent(self, no_mail, site_config):
         deal = _wrote_back(maillog.mailbox())
         PendingDraft.objects.create(deal=deal)
@@ -403,8 +420,7 @@ class TestAReply:
         dropped and the next reply handed over."""
         box = maillog.mailbox()
         stale = _wrote_back(box)
-        maillog.outbound(box, thread=stale.thread, message_id="answer@openoutreach.app",
-                         subject="Re: Ten leads")
+        maillog.answer(stale.thread.messages.get(direction="in"), subject="Re: Ten leads")
         PendingDraft.objects.create(deal=stale)
         replied = _wrote_back(box, "other@acme.com")
 

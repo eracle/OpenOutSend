@@ -24,6 +24,15 @@ product in force, in any thread, of any machine or sequence that sells it
 (``emails/contacts.timeline``), so what they said in one is read by whoever writes to
 them from another.
 
+**Which thread, where it changes.** The history spans several, and a reply means little
+without what it is under. So the first turn of each run in one thread names it, and no
+other does::
+
+    [2026-12-01, new email "Want me to run your outreach?"]       ours, opens a thread
+    [2026-12-01, they reply to "Want me to run your outreach?"]   theirs, in another thread than the turn before
+    [2026-12-01]                                                  the same thread
+    [2026-12-02, "Your marks on the ten"]                         ours, back in an earlier one
+
 **Silence is part of it.** Between two of our sends with nothing from them, and after
 our last one, the history says how long it has been, so the model knows it is writing
 into silence rather than inferring it from timestamps.
@@ -39,6 +48,7 @@ from __future__ import annotations
 from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, UserPromptPart
 
 from openoutsend.core.business_time import business_days_between
+from openoutsend.emails.parsing import bare_subject, decoded_subject, is_reply_subject
 
 OPENING = "Every email with them so far, oldest first."
 
@@ -86,8 +96,8 @@ def _lines(turns: list, now, zone) -> list[tuple[str, str, str | None]]:
     if not turns:
         return []
     lines = [(THEM, OPENING, None)]
-    for index, turn in enumerate(turns):
-        lines.append(_line_of(turn))
+    for index, (turn, thread) in enumerate(zip(turns, _thread_labels(turns), strict=True)):
+        lines.append(_line_of(turn, thread))
         if turn.is_outbound:
             following = turns[index + 1] if index + 1 < len(turns) else None
             if following is None or following.is_outbound:
@@ -96,17 +106,39 @@ def _lines(turns: list, now, zone) -> list[tuple[str, str, str | None]]:
     return lines
 
 
-def _line_of(turn) -> tuple[str, str, str]:
-    """One turn as the model reads it: our email with its date and subject, or theirs.
+def _line_of(turn, thread: str) -> tuple[str, str, str]:
+    """One turn as the model reads it: its date, what *thread* says of its thread, its text.
 
     An inbound ``Date`` header can be unparseable, so their side may carry no date;
     ours always does, because the send stamps it.
     """
     when = turn.sent_at.strftime("%Y-%m-%d") if turn.sent_at else "date unknown"
-    body = (turn.body_text or "").strip()
-    if not turn.is_outbound:
-        return THEM, f"[{when}]\n{body}", "THEY WROTE"
-    return US, f'[{when}, subject "{turn.subject}"]\n{body}', "YOU SENT"
+    head = f"[{when}, {thread}]" if thread else f"[{when}]"
+    line = f"{head}\n{(turn.body_text or '').strip()}"
+    return (US, line, "YOU SENT") if turn.is_outbound else (THEM, line, "THEY WROTE")
+
+
+def _thread_labels(turns: list) -> list[str]:
+    """For each of *turns*, oldest first, which thread it is in, where that changed from the
+    turn before, and ``""`` where it did not.
+
+    A thread goes by the subject of the first turn in it, which a later turn may carry
+    with a ``Re:``, or on their side not at all.
+    """
+    labels, names, previous = [], {}, None
+    for turn in turns:
+        thread = turn.thread_id or f"message {turn.pk}"
+        subject = decoded_subject(turn.subject)
+        opens = thread not in names and not is_reply_subject(subject)
+        name = names.setdefault(thread, bare_subject(subject))
+        if thread == previous:
+            labels.append("")
+        elif opens:
+            labels.append(f'new email "{name}"' if name else "new email, no subject")
+        else:
+            labels.append(f'"{name}"' if turn.is_outbound else f'they reply to "{name}"')
+        previous = thread
+    return labels
 
 
 def _message(side: str, lines: list[str]) -> ModelMessage:

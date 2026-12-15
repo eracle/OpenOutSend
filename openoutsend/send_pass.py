@@ -195,8 +195,9 @@ def _converse(result: PassResult, agent_draft: AgentDraft, sequence: str | None)
 
     A calling agent takes the turn instead of `AI_MODEL` under ``--agent-draft``.
     """
-    from openoutsend.planner import conversations_waiting, machines
+    from openoutsend.planner import claim_the_unanswered, conversations_waiting, machines
 
+    claim_the_unanswered(sequence)
     if agent_draft.active:
         return _answer_drafted_reply(result, agent_draft, sequence)
     machine_of = machines()
@@ -253,26 +254,41 @@ def _answer_drafted_reply(result: PassResult, agent_draft: AgentDraft,
         pending = None
     if pending is None:
         if owed:
-            PendingDraft.objects.create(deal=owed[0])
+            pending = PendingDraft(deal=owed[0])
             raise DraftPending(f"{owed[0].lead.public_id} wrote back",
-                               payload=_reply_payload(owed[0]))
+                               payload=_hand_over_reply(pending, owed[0]))
         return reached
 
     deal = next((deal for deal in owed if deal.pk == pending.deal_id), None)
     if deal is None:
         return reached
+    if pending.answering is not None and machines()(deal).incoming(deal).pk > pending.answering:
+        # Whatever the agent wrote, it had not read this: it is asked again with everything.
+        pending.body = ""
+        raise DraftPending(f"{deal.lead.public_id} has written again",
+                           payload=_hand_over_reply(pending, deal))
     if agent_draft.answered and not pending.answered:
         pending.body = agent_draft.body
         pending.save(update_fields=["body"])
     if not pending.answered:
         raise DraftPending(f"{deal.lead.public_id} is still waiting on a reply",
-                           payload=_reply_payload(deal))
+                           payload=_hand_over_reply(pending, deal))
 
-    answer = {"to": deal.state, "message": pending.body}
+    answer = {"to": deal.state, "message": pending.body, "answering": pending.answering}
     if _try(result, "answer", deal, machines()(deal), answer=answer) is not None:
         result.answered += 1
         pending.delete()
     return reached
+
+
+def _hand_over_reply(pending, deal) -> dict:
+    """What the agent is shown to answer *deal*'s lead, *pending* saved with the newest
+    message in it: once they write again, its answer is dropped and it is asked again."""
+    from openoutsend.planner import machines
+
+    pending.answering = machines()(deal).incoming(deal).pk
+    pending.save()
+    return _reply_payload(deal)
 
 
 def _reply_payload(deal) -> dict:

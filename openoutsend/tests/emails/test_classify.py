@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import pytest
 
-from openoutsend.emails import parsing
+from openoutsend.emails import contacts, parsing
 from openoutsend.emails.classify import classify, classify_pending
 from openoutsend.emails.models import Kind, Message
 from openoutsend.emails.sync import mirror, record
@@ -155,6 +155,17 @@ class TestRereading:
         row.thread.save(update_fields=["machine", "entity"])
 
         assert classify(row) == Kind.HUMAN_REPLY
+
+    def test_mail_in_a_thread_of_its_own_from_someone_a_machine_answers_is_a_reply(self):
+        box = _box()
+        _, raw = message(7, to=SENDER, sender="customer@else.com")
+        msg = parsing.parse(raw)
+        row = record(box, msg, parsing.message_id_of(msg, raw), raw, folder="resend")
+
+        contacts.take_over("Customer@else.com", "customer", 1)
+
+        assert classify(row) == Kind.HUMAN_REPLY
+        assert contacts.owed_an_answer("customer@else.com") == row
 
     def test_a_row_with_no_bytes_keeps_the_verdict_it_was_written_with(self):
         """Backfilled history: you cannot re-read what was never kept."""

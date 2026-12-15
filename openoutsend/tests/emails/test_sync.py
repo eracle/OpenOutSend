@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import pytest
 
+from openoutsend.emails import contacts
 from openoutsend.emails.models import Direction, FolderCoverage, Message
 from openoutsend.emails.sync import mirror
 from openoutsend.tests.emails import maillog
@@ -111,6 +112,11 @@ class TestWhoseMailIsStored:
 
         # No threading headers at all.
         assert _mirror(box, FakeIMAP([message(7, to=SENDER, sender="p@corp.com")])) == 1
+
+    def test_mail_from_someone_a_machine_answers_is_stored_by_a_box_that_never_wrote_to_them(self):
+        contacts.take_over("p@corp.com", "customer", 1)
+
+        assert _mirror(_box(), FakeIMAP([message(7, to=SENDER, sender="p@corp.com")])) == 1
 
     def test_the_unsub_alias_is_stored_whoever_it_is_from(self):
         box = _box()

@@ -6,12 +6,13 @@ in a dict. It is held a day, asked a question by email as written, reminded by o
 model writes, and moved by a fact, by the turn that answers what they write, by a quiet
 week, or by a session standing in for the model.
 """
+from contextlib import contextmanager
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from agentic_fsm import Decision, FinalState, InitialState, Machine, MachineError, State, States, TransitionError
+from agentic_fsm import FinalState, InitialState, Machine, MachineError, State, States, TransitionError
 from django.utils import timezone
 from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
@@ -772,9 +773,8 @@ def test_a_turn_reads_what_passed_with_them_in_another_machines_thread(requests,
     elsewhere = Thread.objects.create(mailbox=box, machine="deal-announcement", entity="9")
     maillog.outbound(box, thread=elsewhere, to=ASKER, body="We now ship to Spain.",
                      sent_at=timezone.now() - timedelta(days=30))
-    they_wrote(elsewhere, body="Not now, try in March.", sent_at=timezone.now() - timedelta(days=29))
-    maillog.outbound(box, thread=elsewhere, to=ASKER, body="March it is.",
-                     sent_at=timezone.now() - timedelta(days=28))
+    maillog.answer(they_wrote(elsewhere, body="Not now, try in March.", sent_at=timezone.now() - timedelta(days=29)),
+                   body="March it is.", sent_at=timezone.now() - timedelta(days=28))
     they_wrote(asked(requests), body="Italy, mostly.")
 
     brief = requests.brief(1)
@@ -802,14 +802,179 @@ def test_a_reply_naming_no_id_we_hold_reaches_the_machine_waiting_on_them(reques
     assert requests.incoming(requests.load("1")) == reply
 
 
-def test_a_message_in_another_machines_thread_is_not_this_ones_to_answer(requests, box):
-    thread = asked(requests)
-    elsewhere = Thread.objects.create(mailbox=box, machine="deal-announcement", entity="9")
-    maillog.outbound(box, thread=elsewhere, to=ASKER, body="We now ship to Spain.")
-    they_wrote(elsewhere, body="Good to know.")
+# ── Who answers them ──
 
-    assert requests.incoming(requests.load("1")) is None
-    assert thread.messages.count() == 1
+
+def a_one_off(box) -> Thread:
+    """An email to them that no machine of this one's sent, in a thread of its own."""
+    elsewhere = Thread.objects.create(mailbox=box, machine="deal-announcement", entity="9")
+    maillog.outbound(box, thread=elsewhere, to=ASKER, subject="We ship to Spain", body="We now ship to Spain.")
+    return elsewhere
+
+
+def test_a_reply_to_a_one_off_is_answered_by_whoever_answers_them_in_its_thread(requests, box):
+    question = asked(requests)
+    elsewhere = a_one_off(box)
+    theirs = they_wrote(elsewhere, body="Can you ship to me?")
+
+    assert requests.incoming(requests.load("1")) == theirs
+    with model_saying(to="reminding", message="I can. Where are you?"):
+        (move,) = requests.progress(1)
+
+    assert move.decision["answering"] == theirs.pk
+    answer = sent()[-1]
+    assert (answer.thread, answer.subject, answer.in_reply_to) == (elsewhere, "Re: We ship to Spain", theirs.message_id)
+    assert question.messages.count() == 1
+
+
+def test_the_next_email_stays_out_of_the_one_offs_thread(requests, box):
+    question = asked(requests)
+    theirs = they_wrote(a_one_off(box))
+    requests.fire(1, answer={"to": "reminding", "message": "I can."})
+
+    with later(days=4), model_saying(to="closing", message="Which country?"):
+        requests.fire(1)
+
+    assert sent()[-1].thread == question != theirs.thread
+
+
+def test_one_answer_covers_what_waits_in_two_threads_and_goes_in_the_newest_ones(requests, box):
+    they_wrote(asked(requests), body="Italy, mostly.")
+    second = they_wrote(a_one_off(box), body="And do you ship to Rome?")
+
+    with model_saying(to="reminding", message="I do."):
+        requests.progress(1)
+
+    assert sent()[-1].thread == second.thread
+    assert contacts.owed_an_answer(ASKER) is None
+    assert requests.due() == []
+
+
+@contextmanager
+def meanwhile(happens, **fields):
+    """The install's model answering with *fields*, and *happens* called while it writes."""
+    from openoutsend.core.llm import run_agent_sync
+
+    def run(coroutine):
+        result = run_agent_sync(coroutine)
+        happens()
+        return result
+
+    with model_saying(**fields), patch("openoutsend.emails.facts.bring_up_to_date"), \
+            patch("openoutsend.core.llm.run_agent_sync", side_effect=run):
+        yield
+
+
+@pytest.mark.parametrize("decided", [{"to": "reminding", "message": "Which regions of Italy?"}, {"to": "accepted"}])
+def test_what_the_model_decided_is_dropped_when_they_write_again_meanwhile(requests, decided):
+    thread = asked(requests)
+    they_wrote(thread, body="Italy, mostly.")
+    arrived = []
+
+    with meanwhile(lambda: arrived.append(they_wrote(thread, body="Sorry, Spain.")), **decided):
+        assert requests.fire(1) is None
+
+    assert len(sent()) == 1
+    assert requests.incoming(requests.load("1")) == arrived[0]
+
+    with model_saying(to="reminding", message="Which regions of Spain?"):
+        move = requests.fire(1)
+
+    assert move.decision["answering"] == arrived[0].pk
+    assert contacts.owed_an_answer(ASKER) is None
+
+
+def test_a_message_that_reached_us_after_a_later_one_was_read_too(requests, box):
+    """Two boxes are read one after the other, so the last to be stored may not be the last written."""
+    they_wrote(asked(requests), body="Sorry, Spain.")
+    last_stored = they_wrote(a_one_off(box), body="Italy, mostly.", sent_at=timezone.now() - timedelta(hours=1))
+
+    with model_saying(to="reminding", message="Which regions of Spain?"):
+        move = requests.fire(1)
+
+    assert move.decision["answering"] == last_stored.pk
+    assert contacts.owed_an_answer(ASKER) is None
+
+
+def test_a_message_written_before_our_reply_and_read_after_it_still_waits(requests):
+    thread = asked(requests)
+    they_wrote(thread, body="Italy, mostly.")
+    requests.fire(1, answer={"to": "reminding", "message": "Which regions?"})
+
+    late = they_wrote(thread, body="And Spain.", sent_at=timezone.now() - timedelta(minutes=5))
+
+    assert requests.incoming(requests.load("1")) == late
+
+
+def test_a_sessions_turn_is_refused_once_they_have_written_again(requests):
+    thread = asked(requests)
+    read = they_wrote(thread, body="Italy, mostly.")
+    newer = they_wrote(thread, body="No, forget it.")
+
+    with pytest.raises(OutsendError, match="written again"):
+        requests.fire(1, answer={"to": "accepted", "answering": read.pk})
+
+    assert requests.state_of(1) == "reminding"
+    assert contacts.owed_an_answer(ASKER) == newer
+
+
+def test_what_was_read_and_then_answered_by_hand_is_not_answered_twice(requests):
+    theirs = they_wrote(asked(requests))
+
+    with meanwhile(lambda: channel.answer(theirs, "I'll look into it."), to="reminding", message="Thanks."), \
+            pytest.raises(OutsendError, match="no message waiting"):
+        requests.fire(1)
+
+    assert "Thanks." not in [email.body_text for email in sent()]
+
+
+def test_the_first_machine_to_write_to_them_answers_and_the_second_does_not(make):
+    first, second = make(), make(name="second")
+    asked(first)
+    theirs = they_wrote(asked(second))
+
+    assert first.incoming(first.load("1")) == theirs
+    assert second.incoming(second.load("1")) is None
+
+
+def test_a_machine_that_answers_nobody_never_claims_them(make):
+    asked(make(reply=None, name="broadcast"))
+
+    assert contacts.contact_of(ASKER).answerer_machine == ""
+
+    asked(make())
+    assert contacts.contact_of(ASKER).answerer_machine == "request"
+
+
+def test_a_host_takes_them_over_with_what_waits(make):
+    first, second = make(), make(name="second")
+    theirs = they_wrote(asked(first))
+
+    second.take_over(second.load("1"))
+
+    assert first.incoming(first.load("1")) is None
+    assert second.incoming(second.load("1")) == theirs
+
+
+def test_an_entity_that_ends_leaves_them_to_whoever_writes_next(make):
+    first, second = make(), make(name="second")
+    they_wrote(asked(first))
+    first.fire(1, answer="accepted")
+
+    assert contacts.contact_of(ASKER).answerer_machine == ""
+    theirs = they_wrote(asked(second))
+    assert second.incoming(second.load("1")) == theirs
+
+
+def test_the_end_of_one_that_never_answered_them_releases_nobody(make, table):
+    first, second = make(), make(name="second")
+    asked(first)
+    asked(second)
+    table["1"].withdrew = True
+
+    assert second.fire(1).to_state == "dropped"
+
+    assert contacts.contact_of(ASKER).answerer_machine == "request"
 
 
 def test_the_model_leaves_by_an_on_reply_edge_and_sends_nothing(requests):
@@ -981,6 +1146,7 @@ def written_to(machine, box, *, body="Italy, mostly.") -> Message:
     thread = Thread.objects.create(mailbox=box, machine=machine.name, entity="1")
     maillog.outbound(box, thread=thread, to=ASKER, body=QUESTION,
                      sent_at=timezone.now() - timedelta(hours=2))
+    machine.claim(machine.load("1"))
     return they_wrote(thread, body=body)
 
 
@@ -1034,14 +1200,13 @@ def test_a_state_the_reply_leaves_takes_no_turn(make, box):
         requests.brief(1)
 
 
-def test_a_message_a_states_own_handler_read_is_never_the_models(table, tmp_path, box):
-    class ReadIt(Decision):
-        to: States
-        answering: int
-
+def test_a_message_a_states_own_handler_read_and_closed_is_never_the_models(table, tmp_path, box):
     def read_it(entity):
         theirs = running().incoming(entity)
-        return ReadIt(to=Intake.open, answering=theirs.pk) if theirs else None
+        if theirs is None:
+            return None
+        contacts.close(theirs)
+        return Intake.open
 
     class Intake(States):
         reading = InitialState("Its own handler reads what they write", handler=read_it)
@@ -1110,8 +1275,9 @@ def test_no_other_state_suppresses(make):
 
 def test_a_stop_read_in_one_machine_refuses_another_machines_send(make):
     requests, other = make(reply=Reply(suppresses="dropped")), make(name="other")
+    thread = asked(requests)
     asked(other)
-    they_wrote(asked(requests), body="Leave me alone.")
+    they_wrote(thread, body="Leave me alone.")
     requests.fire(1, answer="dropped")
 
     with later(days=5):
@@ -1221,26 +1387,30 @@ def test_a_message_the_person_closes_lets_them_go_on_and_is_never_the_models(des
     assert desk.incoming(desk.load("1")) is None
 
 
-# ── A message settled without an answer ──
+# ── A message closed without a reply ──
 
 
-def test_a_turn_that_moves_them_on_closes_their_message(requests):
-    theirs = they_wrote(asked(requests))
+def test_a_turn_that_moves_them_on_closes_their_message_and_what_came_before_it(requests):
+    thread = asked(requests)
+    they_wrote(thread)
+    last = they_wrote(thread, body="Hello?")
 
     requests.fire(1, answer="accepted")
 
-    theirs.refresh_from_db()
-    assert theirs.closed_at is not None
+    last.refresh_from_db()
+    assert last.closed_at is not None
     assert contacts.owed_an_answer(ASKER) is None
 
 
-def test_an_answer_closes_nothing(requests):
+def test_a_message_that_was_answered_is_not_closed(requests):
     theirs = they_wrote(asked(requests))
 
     requests.fire(1, answer={"to": "reminding", "message": "Which regions?"})
 
     theirs.refresh_from_db()
     assert theirs.closed_at is None
+    assert contacts.is_an_answer(sent()[-1])
+    assert contacts.owed_an_answer(ASKER) is None
 
 
 @pytest.mark.parametrize("message", [None, "", "  "])
@@ -1315,9 +1485,8 @@ def test_an_email_that_opens_its_own_thread_answers_nothing(requests, box):
     """A delivery sent while their question waits is not the answer to it."""
     theirs = they_wrote(asked(requests), body="Is delivery included?")
 
-    delivery = channel.open_thread("request", "1", box, ASKER, "Your parcel", "It is on its way.")
+    channel.open_thread("request", "1", box, ASKER, "Your parcel", "It is on its way.")
 
-    assert not contacts.is_an_answer(delivery)
     assert contacts.owed_an_answer(ASKER) == theirs
     assert requests.incoming(requests.load("1")) == theirs
 
@@ -1325,29 +1494,62 @@ def test_an_email_that_opens_its_own_thread_answers_nothing(requests, box):
     assert contacts.owed_an_answer(ASKER) is None
 
 
-def test_an_answer_in_a_thread_they_opened_is_one(box):
-    theirs = maillog.inbound(box, thread=Thread.objects.create(mailbox=box), sender=ASKER)
+def test_mail_filed_unrelated_is_a_turn_once_it_is_answered(box):
+    theirs = maillog.inbound(box, thread=Thread.objects.create(mailbox=box), sender=ASKER, kind="unrelated")
+    assert contacts.owed_an_answer(ASKER) is None
 
-    channel.answer(theirs, "Hello.")
+    answer = channel.answer(theirs, "Hello.")
 
     assert contacts.owed_an_answer(ASKER) is None
+    assert contacts.timeline(ASKER) == [theirs, answer]
+
+
+def test_an_answer_by_hand_covers_everything_they_wrote_before_it_in_any_thread(requests, box):
+    they_wrote(asked(requests), body="What does it cost?")
+    theirs = they_wrote(a_one_off(box), body="Can you ship to me?")
+
+    channel.answer(theirs, "Forty a month, and I can.")
+
+    assert contacts.owed_an_answer(ASKER) is None
+
+
+def test_an_answer_by_hand_is_refused_once_they_have_written_again(requests, box):
+    theirs = they_wrote(asked(requests), body="What does it cost?")
+    newer = they_wrote(a_one_off(box), body="Forget it, can you ship to me?")
+
+    with pytest.raises(OutsendError, match=f"read message {newer.pk}"):
+        channel.answer(theirs, "Forty a month.")
+
+    assert len(sent()) == 2
+    assert contacts.owed_an_answer(ASKER) == newer
+
+
+def test_a_refused_answer_leaves_their_message_waiting(requests, nothing_leaves_the_machine):
+    from openoutsend.emails.sender import Refused
+
+    theirs = they_wrote(asked(requests))
+    nothing_leaves_the_machine.side_effect = OSError("down")
+
+    with pytest.raises(Refused) as refused:
+        requests.fire(1, answer={"to": "reminding", "message": "Which regions?"})
+    refused.value.record_again()
+
+    assert requests.incoming(requests.load("1")) == theirs
 
 
 # ── The guard ──
 
 
-def test_nobody_owed_an_answer_in_another_machine_is_emailed(requests, box):
+def test_nobody_owed_an_answer_by_somebody_else_is_emailed(requests, box):
     asked(requests)
-    elsewhere = Thread.objects.create(mailbox=box, machine="deal-announcement", entity="9")
-    maillog.outbound(box, thread=elsewhere, to=ASKER, body="We now ship to Spain.",
-                     sent_at=timezone.now() - timedelta(hours=2))
-    theirs = they_wrote(elsewhere, body="Do you ship to Portugal?")
+    contacts.take_over(ASKER, "customers", "7")
+    theirs = they_wrote(a_one_off(box), body="Do you ship to Portugal?")
 
     with later(days=30):
         assert requests.fire(1) is None
         assert requests.due() == []
 
-        maillog.outbound(box, thread=elsewhere, to=ASKER, body="We do.", sent_at=theirs.sent_at + timedelta(minutes=5))
+        channel.answer(theirs, "We do.")
         assert requests.due() == ["1"]
 
 
@@ -1379,22 +1581,20 @@ def test_a_follow_up_opens_a_thread_only_with_a_subject_and_a_box(requests, box)
     assert (second.thread, second.subject, second.in_reply_to) == (opener.thread, "Re: Your visit", opener.message_id)
 
 
-def test_a_step_of_a_sequence_is_not_an_answer(box):
-    from openoutsend.emails.contacts import owed_addresses, owed_an_answer
-
+def test_nothing_sent_later_is_taken_for_an_answer(box):
+    """A message waits until it is replied to or closed: a step, or an email about something else, answers nothing."""
     thread = Thread.objects.create(mailbox=box)
-    start = timezone.now() - timedelta(days=3)
-    maillog.outbound(box, thread=thread, to=ASKER, step=0, sent_at=start)
-    theirs = maillog.inbound(box, thread=thread, sender=ASKER, sent_at=start + timedelta(days=1))
-    maillog.outbound(box, thread=thread, to=ASKER, step=1, sent_at=start + timedelta(days=2))
+    theirs = maillog.inbound(box, thread=thread, sender=ASKER, sent_at=timezone.now() - timedelta(days=3))
+    maillog.outbound(box, thread=thread, to=ASKER, step=1)
+    maillog.outbound(box, to=ASKER, body="Which of these fits?")
 
-    assert owed_an_answer(ASKER) == theirs
-    assert owed_addresses() == {ASKER}
+    assert contacts.owed_an_answer(ASKER) == theirs
+    assert contacts.owed_addresses() == {ASKER}
 
-    maillog.outbound(box, thread=thread, to=ASKER, body="Sorry, here is the answer.")
+    channel.answer(theirs, "Sorry, here is the answer.")
 
-    assert owed_an_answer(ASKER) is None
-    assert owed_addresses() == set()
+    assert contacts.owed_an_answer(ASKER) is None
+    assert contacts.owed_addresses() == set()
 
 
 # ── The thread finds its entity ──

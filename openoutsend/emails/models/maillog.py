@@ -73,14 +73,22 @@ class Contact(models.Model):
     # A digest of the product, target and profile ``facts`` was last read from. Blank =
     # never made, which an empty list does not say: a thin profile gives no facts.
     facts_read_from = models.CharField(max_length=64, blank=True, default="")
+    # Who answers them, in whatever thread they write: an entity of an ``agentic_fsm``
+    # machine, as that library's tables name one. Both empty = nobody, so a person does.
+    # One at a time (``contacts.claim``, ``take_over``, ``release``).
+    answerer_machine = models.CharField(max_length=100, blank=True, default="")
+    answerer_entity = models.CharField(max_length=255, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["product", "address"], name="uniq_product_address"),
         ]
-        # Received mail is placed by its sender, whatever the product (``threads.py``).
-        indexes = [models.Index(fields=["address"], name="outsend_contact_address")]
+        indexes = [
+            # Received mail is placed by its sender, whatever the product (``threads.py``).
+            models.Index(fields=["address"], name="outsend_contact_address"),
+            models.Index(fields=["answerer_machine", "answerer_entity"], name="outsend_contact_answerer"),
+        ]
 
     def __str__(self):
         return self.address
@@ -99,10 +107,12 @@ class Thread(models.Model):
     A thread belongs to a mailbox, so a message quoting an id we sent from a
     *different* box is never folded into the wrong conversation.
 
-    ``machine`` and ``entity`` name whose conversation it is: an entity of an
-    ``agentic_fsm`` machine, as that library's tables name one (``machines/``). Both
-    are empty on a thread nobody opened through a machine. Nothing here knows what
-    the entity is, a deal or anything else.
+    ``machine`` and ``entity`` record who opened it: an entity of an ``agentic_fsm``
+    machine, as that library's tables name one (``machines/``). Both are empty on a
+    thread nobody opened through a machine. They say where that entity's next follow-up
+    goes, and not who answers what is written in it, which is the contact's
+    (``Contact.answerer_machine``). Nothing here knows what the entity is, a deal or
+    anything else.
     """
 
     mailbox = models.ForeignKey(
@@ -217,8 +227,8 @@ class Message(models.Model):
     # A turn of theirs only: when its contact's facts were brought up to date with it
     # (``emails/facts.py``). NULL = not read into them yet.
     facts_read_at = models.DateTimeField(null=True, blank=True)
-    # A turn of theirs only: when it was settled with no answer (``contacts.close``), by a
-    # person or by a reply turn that sent nothing. NULL = an answer is what settles it.
+    # A message of theirs only: when it was found to need no reply (``contacts.close``), by a
+    # person or by a reply turn that sent nothing. NULL = a reply of ours is what it needs.
     closed_at = models.DateTimeField(null=True, blank=True)
     owner = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
@@ -247,21 +257,6 @@ class Message(models.Model):
     @property
     def is_outbound(self) -> bool:
         return self.direction == Direction.OUTBOUND
-
-    @property
-    def opens_its_thread(self) -> bool:
-        """Whether nothing came before this message in its thread, mail filed
-        ``unrelated`` included."""
-        if self.thread_id is None:
-            return True
-        return self.thread.messages.order_by("sent_at", "pk").values_list("pk", flat=True).first() == self.pk
-
-    @property
-    def never_left(self) -> bool:
-        """Whether this send was refused at the door and never accepted: the row is the
-        record of the attempt, and nobody received it, so it answers nothing."""
-        statuses = set(self.delivery_events.values_list("status", flat=True))
-        return bool(statuses & REFUSED_AT_SEND) and DeliveryEvent.Status.ACCEPTED not in statuses
 
 
 class DeliveryEvent(models.Model):
@@ -318,12 +313,6 @@ class DeliveryEvent(models.Model):
 
     def __str__(self):
         return f"{self.status} {self.smtp_code or ''} {self.enhanced_status}".strip()
-
-
-#: What a send that failed at the door records (``delivery_policy.record_failure``).
-REFUSED_AT_SEND = frozenset({
-    DeliveryEvent.Status.DEFERRED, DeliveryEvent.Status.REJECTED, DeliveryEvent.Status.ERROR,
-})
 
 
 class FolderCoverage(models.Model):
