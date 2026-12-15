@@ -109,10 +109,13 @@ def lead_timezone(lead) -> ZoneInfo:
 
 
 def load_zone(name: str) -> ZoneInfo | None:
-    """The IANA zone called *name*, or ``None`` when the tz database has no such zone."""
+    """The IANA zone called *name*, or ``None`` when the tz database has no such zone.
+
+    A folder of the database, such as ``US``, is an ``OSError`` on some Python versions.
+    """
     try:
         return ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError):
+    except (ZoneInfoNotFoundError, ValueError, OSError):
         return None
 
 
