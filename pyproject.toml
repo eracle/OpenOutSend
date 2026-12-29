@@ -69,7 +69,7 @@ dependencies = [
     # The deal machine (`leads/lifecycle.py`): a deal's state and the log of its moves
     # are kept in the library's Django tables, in this store. 1.1 has conditions on
     # edges, which the edges a reply's turn takes are (`machines.ON_REPLY`).
-    "agentic-fsm[django]>=1.1.0",
+    "agentic-fsm[django]>=1.1.1",
 ]
 
 [project.optional-dependencies]
