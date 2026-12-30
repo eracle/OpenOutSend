@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import email
 import hashlib
+import html
 import re
 from email.errors import HeaderParseError
 from email.header import decode_header, make_header
@@ -17,6 +18,8 @@ from html.parser import HTMLParser
 from email.utils import parseaddr, parsedate_to_datetime
 
 from django.utils import timezone
+
+from openoutsend.emails.quoting import own_words
 
 # Headers a plus-addressed alias can land in. Clients rewrite recipients freely and
 # some providers only record the tagged address in a delivery header, so an opt-out
@@ -149,7 +152,7 @@ def body_text(msg: EmailMessage) -> str:
     them as a reply that says nothing. Quoted history is trimmed so the history
     the agent reads holds only the lead's new words.
     """
-    return _strip_quoted(_body(msg))
+    return own_words(_without_markup(_body(msg)))
 
 
 def _body(msg: EmailMessage) -> str:
@@ -233,29 +236,12 @@ def html_to_text(markup: str) -> str:
     return "\n".join(line for line in lines if line)
 
 
-# Common reply-quote openers: "On <date>, <name> wrote:" and its localized kin,
-# plus Outlook's "-----Original Message-----" divider.
-_QUOTE_MARKERS = re.compile(
-    r"^\s*(on .+wrote:|-{2,}\s*original message\s*-{2,}|_{5,})\s*$",
-    re.IGNORECASE,
-)
+# Markup some clients put in the part they call plain text.
+_CLOSING_TAG = re.compile(r"</(p|div|table|span|body|html)>", re.IGNORECASE)
 
 
-def _strip_quoted(text: str) -> str:
-    """Drop everything from the first quote marker or the trailing ``>`` block.
-
-    Conservative: cuts at the first recognized "On … wrote:" / "Original Message"
-    divider, else at the first line of a contiguous run of ``>``-quoted lines that
-    continues to the end. Leaves inline text untouched when there is no clear
-    boundary.
-    """
-    lines = text.splitlines()
-    for i, line in enumerate(lines):
-        if _QUOTE_MARKERS.match(line):
-            return "\n".join(lines[:i]).strip()
-    for i, line in enumerate(lines):
-        if line.lstrip().startswith(">") and all(
-            rest.lstrip().startswith(">") or not rest.strip() for rest in lines[i:]
-        ):
-            return "\n".join(lines[:i]).strip()
-    return text.strip()
+def _without_markup(text: str) -> str:
+    """A plain part's text, read as HTML where the client put HTML in it."""
+    if _CLOSING_TAG.search(text):
+        return html_to_text(text)
+    return html.unescape(text) if "&nbsp;" in text else text
