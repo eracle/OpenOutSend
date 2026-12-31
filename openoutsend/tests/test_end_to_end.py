@@ -18,8 +18,10 @@ import pytest
 from django.utils import timezone
 
 from openoutsend.core.agents.outreach import Email
+from openoutsend.core.agents.prompt import frame_for
 from openoutsend.core.sequences import COLD, key, named
 from openoutsend.emails.models import Direction, Mailbox, Message
+from openoutsend.emails.steps.send import step_fields
 from openoutsend.leads.ingest import ingest
 from openoutsend.leads.lifecycle import opening_step
 from openoutsend.leads.models import Deal
@@ -402,6 +404,57 @@ def test_the_example_sends_its_three_steps_from_the_piped_fields(site_config):
     sends = Message.objects.filter(direction=Direction.OUTBOUND, sequence=after_a_demo)
     assert list(sends.order_by("sent_at").values_list("step", flat=True)) == [0, 1, 2]
     assert Deal.objects.get(sequence=after_a_demo).state == CLOSING
+
+
+# ── The shipped example, examples/sequences/buying-a-business ─────
+
+BUYING = EXAMPLE.parent / "buying-a-business"
+
+
+@pytest.fixture
+def buying(site_config, monkeypatch):
+    """The folder with its one lead enrolled as the finder prints it, and its own texts set."""
+    monkeypatch.setenv("OUTSEND_PRODUCT_DOCS", (BUYING / "product.md").read_text(encoding="utf-8"))
+    monkeypatch.setenv("OUTSEND_CAMPAIGN_TARGET", (BUYING / "target.md").read_text(encoding="utf-8"))
+    folder = key(str(BUYING))
+    with (BUYING / "leads.jsonl").open(encoding="utf-8") as line:
+        ingest(line, sequence=folder)
+    maillog.mailbox("ada@corp.com", daily_limit=10)
+    return folder
+
+
+def test_a_buyers_three_steps_go_from_the_finders_own_fields(buying):
+    with _stubbed(lambda deal, prompt, opener=False: Email(message="How did it start?",
+                                                           subject=SUBJECT)) as model:
+        for _ in range(3):
+            run_send_pass(sequence=buying)
+            let_days_pass(23)  # past the longest gap, 15 working days
+
+    prompts = [call.args[1] for call in model.call_args_list]
+    assert "buy a business like Example Mechanical" in prompts[0]
+    assert all("Dana" in prompt for prompt in prompts)
+    assert Deal.objects.get(sequence=buying).state == CLOSING
+
+
+def test_a_buyers_frame_says_who_is_buying_inside_the_librarys_rules(buying):
+    deal = Deal.objects.get(sequence=buying)
+
+    frame = frame_for(deal.lead.email, step_fields(deal, None),
+                      template=named(buying).templates.frame())
+
+    assert frame.startswith("You are ")
+    assert frame.index("we do not resell what we buy") < frame.index(
+        "You write to someone who may own Example Mechanical") < frame.index("## Strategy")
+
+
+@pytest.mark.parametrize("link", ["", "https://cal.example.com/ada"])
+def test_a_buyers_reply_offers_a_call_with_or_without_a_link(buying, monkeypatch, link):
+    monkeypatch.setenv("OUTSEND_BOOKING_LINK", link)
+    deal = Deal.objects.get(sequence=buying)
+
+    prompt = named(buying).reply.render(**step_fields(deal, None))
+
+    assert (link or "propose a couple of concrete times") in prompt
 
 
 # ── Email steps: sent as written ──────────────────────────────────
