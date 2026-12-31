@@ -263,10 +263,12 @@ class TestCold:
         assert [step.name for step in cold.steps] == ["mine", "also"]
 
 
-def test_the_example_folder_loads():
-    folder = sequences.SHIPPED_DIR.parent.parent / "examples" / "sequences" / "after-a-demo"
+@pytest.mark.parametrize("name,days", [("after-a-demo", [1, 3, 5]),
+                                       ("buying-a-business", [0, 7, 15])])
+def test_the_example_folders_load(name, days):
+    folder = sequences.SHIPPED_DIR.parent.parent / "examples" / "sequences" / name
 
-    assert [step.days for step in load(folder, "after-a-demo").steps] == [1, 3, 5]
+    assert [step.days for step in load(folder, name).steps] == days
 
 
 class TestKey:

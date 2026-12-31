@@ -269,6 +269,9 @@ outsend send --sequence after-a-demo                    # or in this one alone
 [`examples/sequences/after-a-demo/`](examples/sequences/after-a-demo/) is a whole sequence to copy:
 three emails after a product demo, with a piped date, `{{ field }}` and the `stop` field, and the
 four commands that run it.
+[`examples/sequences/buying-a-business/`](examples/sequences/buying-a-business/) is one for a buyer
+rather than a seller: three emails to a company's owner, with a `frame.j2` that keeps price and guesses
+out of every one, a `reply-20d.j2`, and the product and target texts that find the owners.
 
 ### Sending through Resend
 
